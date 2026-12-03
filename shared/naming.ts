@@ -22,6 +22,17 @@ export function displayName(dir: string): string {
   return base;
 }
 
+/** The random name a directory made for a new account gets, which its account carries as its id
+ *  and label until its login is known. */
+export const RANDOM_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** What an account with no login to name it by is called: its label, "New account" while the
+ *  label is still its directory's random name, or `notLoggedIn` with no label at all. */
+export function accountLabel(label: string, strings: { newAccount: string; notLoggedIn: string }): string {
+  if (label === "") return strings.notLoggedIn;
+  return RANDOM_NAME.test(label) ? strings.newAccount : label;
+}
+
 /** `base`, or `base-2`, `base-3`… until one is free, so two directories with the same
  *  display name never share an account id. */
 export function uniqueId(base: string, taken: ReadonlySet<string>): string {

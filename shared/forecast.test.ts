@@ -656,3 +656,16 @@ test("a window with no reset time keeps none", () => {
   const fresh = withLatestReading(row("a", { usageAt: null }), [{ t: h(-1), five: null, week: { used: 10, resetsAt: null } }]);
   assert.deepEqual(fresh.sevenDay, { utilization: 10, resetsAt: "" });
 });
+
+test("an account whose login ended is named among the left out, not dropped in silence", () => {
+  const ended = { email: "anna@example.com", orgName: "" };
+  const result = run([
+    row("live"),
+    row("ended", { loggedIn: false, email: "", sevenDay: null, lastLogin: ended }),
+    // Never logged in and remembering nobody: nothing a person counts on, so nothing to say.
+    row("empty", { loggedIn: false, sevenDay: null, lastLogin: null }),
+    row("ticked-off", { loggedIn: false, sevenDay: null, lastLogin: ended }),
+  ], {}, { unchecked: ["ticked-off"] });
+  assert.deepEqual(result.excluded.map((item) => [item.key, item.title, item.reason]), [["ended", "anna@example.com", "logged-out"]]);
+  assert.deepEqual(result.accounts.map((account) => account.key), ["live"]);
+});

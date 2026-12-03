@@ -297,6 +297,8 @@ test("a discovered row carries the directory's name and its identity", async () 
     usageAt: null,
     heldUntil: null,
     rateLimitTier: "",
+    loginEndsAt: null,
+    lastLogin: null,
   });
 });
 

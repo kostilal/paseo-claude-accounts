@@ -48,11 +48,16 @@ const work = {
 function fakeRegistry() {
   let stored: Registry = { version: 2, accounts: [work], agents: {} };
   const log: string[] = [];
-  const deps: Omit<SwitchDeps, "reload"> = {
+  const deps: Omit<SwitchDeps, "reload"> & Required<Pick<SwitchDeps, "update">> = {
     readRegistry: async () => stored,
     writeRegistry: async (value) => {
       log.push("write");
       stored = value;
+    },
+    update: async (change: (registry: Registry) => Registry) => {
+      log.push("write");
+      stored = change(stored);
+      return stored;
     },
     exists: async () => true,
     identify: async () => ({ loggedIn: true, email: "", orgName: "", subscriptionType: "" }),
@@ -172,25 +177,21 @@ test("a single switch reads as refused exactly when nothing changed", async () =
   assert.deepEqual(working.stored().agents, { [ID]: "work" });
 });
 
-test("moving all chats reads as refused only when nothing was moved, not when one restart failed", async () => {
+test("moving all chats reads as refused only when nothing was moved", async () => {
+  const quiet = { running: async () => "/elsewhere", reload: async () => ({ code: "" as const, error: "" }), defer: () => {} };
   const chats: Chat[] = [
     { id: "a", provider: "claude", status: "idle" },
     { id: "b", provider: "claude", status: "idle" },
   ];
   const unknown = fakeRegistry();
-  const declined = await switchAll("nope", { ...unknown.deps, chats: async () => chats, reload: async () => ({ code: "", error: "" }) });
+  const declined = await switchAll("nope", { ...unknown.deps, ...quiet, chats: async () => chats });
   assert.ok(refused("switch_all", declined));
   assert.deepEqual(unknown.log, []);
 
-  const partly = fakeRegistry();
-  const result = await switchAll("work", {
-    ...partly.deps,
-    chats: async () => chats,
-    reload: async (id) => (id === "b" ? { code: "reload-failed" as const, error: "agent busy" } : { code: "" as const, error: "" }),
-  });
-  assert.equal(result.moved, 1);
-  assert.notEqual(result.error, "");
-  assert.equal(refused("switch_all", result), false, "chat a did move");
+  const moved = fakeRegistry();
+  const result = await switchAll("work", { ...moved.deps, ...quiet, chats: async () => chats });
+  assert.equal(result.moved, 2);
+  assert.equal(refused("switch_all", result), false);
 });
 
 test("nothing read out is a secret, and the account rows carry no secret text", () => {

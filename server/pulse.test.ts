@@ -132,6 +132,8 @@ const row = (key: string, over: Partial<AccountView> = {}): AccountView => ({
   usageAt: T0 - 120_000,
   heldUntil: null,
   rateLimitTier: "default_claude_max_20x",
+  loginEndsAt: null,
+  lastLogin: null,
   ...over,
 });
 

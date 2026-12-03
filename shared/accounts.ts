@@ -11,8 +11,7 @@ export const usageState = z.enum(["unauthorised", "ok", "expired", "none", "erro
 
 export const accountView = z.object({
   /** Unique row id. For a registered row, `switchTo` (or the lowest member of `accountIds`
-   *  when the login cannot be switched to); for an unregistered suggestion, its absolute
-   *  directory. Actions on the login itself address `switchTo`. */
+   *  when the login cannot be switched to). Actions on the login itself address `switchTo`. */
   id: z.string(),
   /** The registry's label for the directory `id` points at. Rows are titled by their
    *  login (`loginName`); this is the fallback when the login is unknown. */
@@ -30,11 +29,10 @@ export const accountView = z.object({
   email: z.string().default(""),
   orgName: z.string().default(""),
   subscriptionType: z.string().default(""),
-  /** Every registry account whose directory holds this login, sorted. Empty for a
-   *  suggestion. */
+  /** Every registry account whose directory holds this login, sorted. */
   accountIds: z.array(z.string()).default([]),
-  /** The account id a press switches to, chosen deterministically by the server. Empty for
-   *  a suggestion, and for a registered row exactly when `loggedIn` is false. */
+  /** The account id a press switches to, chosen deterministically by the server. Empty exactly
+   *  when `loggedIn` is false. */
   switchTo: z.string().default(""),
   /** Whether new chats of this provider open on this login ("Move all chats here" chose it). */
   isDefault: z.boolean().default(false),
@@ -54,6 +52,12 @@ export const accountView = z.object({
   /** The organisation's `rate_limit_tier` from the login's profile, such as
    *  `default_claude_max_20x`; "" when it is not known. */
   rateLimitTier: z.string().default(""),
+  /** When the login ends, ms since the epoch: Claude Code cannot renew it past this, so it
+   *  takes a new sign-in. Null when it is not known. */
+  loginEndsAt: z.number().nullable().default(null),
+  /** For a row that is not logged in: the login its account remembers, so the row is still
+   *  named after it. Null when there is none, and for a logged-in row. */
+  lastLogin: z.object({ email: z.string(), orgName: z.string() }).nullable().default(null),
 });
 
 /** A directory the user removed from the list, shown under "Show hidden" so it can be
@@ -139,6 +143,23 @@ export const loginAccount = defineRpc({
   }),
 });
 
+/** The sign-in link a login terminal shows, so it can be opened on another device (a phone)
+ *  whose browser cannot reach the Mac's own sign-in page. "" until the terminal shows one. */
+export const loginLinkRpc = defineRpc({
+  name: "accounts.login-link",
+  input: z.object({ terminal: z.string() }),
+  /** `known: false` once the terminal is not a sign-in this plugin runs: asking again is pointless. */
+  output: z.object({ url: z.string(), known: z.boolean().default(true) }),
+});
+
+/** Types the code the sign-in page showed into the login terminal. Only terminals this plugin
+ *  opened for a sign-in take it. */
+export const loginCodeRpc = defineRpc({
+  name: "accounts.login-code",
+  input: z.object({ terminal: z.string(), code: z.string() }),
+  output: z.object({ code: z.enum(["", "unknown-terminal", "bad-code"]).default("") }),
+});
+
 /** Registers an account. With `login: true` it also creates the directory if needed and
  *  opens a login terminal; with `login: false` it registers an already logged-in directory. */
 export const connectAccount = defineRpc({
@@ -171,9 +192,9 @@ export const removeAccount = defineRpc({
   name: "accounts.remove",
   input: z.object({ accounts: z.array(z.string()).min(1) }),
   output: z.object({
-    /** Registry ids deleted, sorted. Empty when only a suggestion was hidden, or on a code. */
+    /** Registry ids deleted, sorted. Empty on a code. */
     removed: z.array(z.string()).default([]),
-    /** Homes newly hidden from suggestions, sorted. */
+    /** Homes of the forgotten accounts newly marked hidden, sorted. */
     hidden: z.array(z.string()).default([]),
     /** `unknown-account`: a target named nothing; nothing was written.
      *  `registry-unreadable`: the state file exists but cannot be read, so writing would
@@ -183,16 +204,3 @@ export const removeAccount = defineRpc({
   }),
 });
 
-/** Lets hidden directories back into discovery as suggestions. Nothing is registered;
- *  homes that are not hidden are skipped. */
-export const unhideAccount = defineRpc({
-  name: "accounts.unhide",
-  input: z.object({ homes: z.array(z.string()).min(1) }),
-  output: z.object({
-    /** Homes taken out of `hidden`, sorted. */
-    restored: z.array(z.string()).default([]),
-    /** `registry-unreadable`: as for `accounts.remove`. */
-    code: z.enum(["", "registry-unreadable"]).default(""),
-    error: z.string().default(""),
-  }),
-});

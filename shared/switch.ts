@@ -34,6 +34,9 @@ export const switchAccountRpc = defineRpc({
     agentId: z.string(),
     /** The account id to move this one chat to. */
     account: z.string(),
+    /** Restart the chat once its work is done (its turn, and any subagent still running in its
+     *  process) rather than now, which would cut a turn off. */
+    afterTurn: z.boolean().default(false),
   }),
   output: z.object({
     code: switchCode.default(""),
@@ -46,8 +49,9 @@ export const switchAccountRpc = defineRpc({
     /** How sure it is that the chat took the account. `verified`: the hook gave the new session
      *  that account. `next-open`: a closed chat only changed its binding and takes the account when
      *  it next opens. `pending`: the restart was still running when the time was up. `unverified`:
-     *  nothing says either way. "": not claimed. */
-    applied: z.enum(["", "verified", "next-open", "pending", "unverified"]).default(""),
+     *  nothing says either way. `after-turn`: the chat was working, and restarts on the account as
+     *  soon as its work is done. "": not claimed. */
+    applied: z.enum(["", "verified", "next-open", "pending", "unverified", "after-turn"]).default(""),
     /** A turn was in progress when the restart began and may have been cut off. */
     interrupted: z.boolean().default(false),
   }),
@@ -56,8 +60,7 @@ export const switchAccountRpc = defineRpc({
 export const switchAllRpc = defineRpc({
   name: "accounts.switch-all",
   input: z.object({
-    /** The account id to move every chat of its provider to, in every workspace, except
-     *  chats in the middle of a turn. */
+    /** The account id to move every chat of its provider to, in every workspace. */
     account: z.string(),
   }),
   output: z.object({
@@ -65,13 +68,16 @@ export const switchAllRpc = defineRpc({
     code: switchCode.default(""),
     /** Chats now bound to the account. */
     moved: z.number().default(0),
-    /** Of those, open chats restarted on it now; closed ones switch when they next open. */
+    /** Of those, running chats on another login restarted on it now; closed ones switch when
+     *  they next open, and ones already on it are left alone. */
     restarted: z.number().default(0),
-    /** Open chats whose restart failed; they keep their previous account. */
+    /** Running chats whose restart failed; they keep their previous account. */
     failed: z.number().default(0),
-    /** Chats in the middle of a turn, or whose first turn is not saved yet, left on their
-     *  account rather than cut off or broken. */
+    /** Running chats whose first turn is not saved yet: they take the account when their
+     *  session next opens rather than be broken by a restart. */
     skipped: z.number().default(0),
+    /** Chats in the middle of a turn: restarted on the account as soon as the turn ends. */
+    deferred: z.number().default(0),
     /** The first failed restart's message; empty otherwise. */
     error: z.string().default(""),
   }),
@@ -115,6 +121,9 @@ export const pillState = z.object({
   /** "" when nothing is bound or resolved. The pill's text comes from the row with
    *  `current: true`. */
   currentId: z.string().default(""),
+  /** The account the chat is bound to but not on yet: its process still runs on `currentId` and
+   *  moves when its work is done or its session next opens. "" when there is none. */
+  pendingId: z.string().default(""),
   /** The higher of the current account's two utilizations, 0–100, or null when unknown. */
   tightest: z.number().nullable().default(null),
   accounts: z.array(pillAccount).default([]),

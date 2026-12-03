@@ -11,6 +11,25 @@ export interface Account {
   /** The config directory: `CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex. Its login
    *  is the account: usage is read from it and a switched session runs on it. */
   home: string;
+  /** Whose login the account is, remembered from the last time its directory was seen logged
+   *  in. It outlives the login itself, so an account whose login ended or was written over is
+   *  still named and offered a sign-in instead of dropping out of the list. */
+  login?: RememberedLogin;
+  /** A sign-in under way into a fresh directory. `home` moves there only once that directory
+   *  holds this account's own login, so signing in never writes over a working one. */
+  relogin?: { home: string; since: number };
+  /** Directories the account used before it signed in again elsewhere, newest last. Chats that
+   *  started before the move still run there, and are still this account's. */
+  formerHomes?: string[];
+}
+
+/** A login as an account remembers it. */
+export interface RememberedLogin {
+  email: string;
+  orgName: string;
+  /** The organisation's id, when Anthropic gave one: what tells two logins apart, since an
+   *  organisation's name can change. */
+  orgId?: string;
 }
 
 export interface Registry {
@@ -55,6 +74,9 @@ export const accountSchema = z.object({
   label: z.string(),
   provider: z.string().refine(isProviderId),
   home: z.string().min(1),
+  login: z.object({ email: z.string().min(1), orgName: z.string(), orgId: z.string().optional() }).optional(),
+  relogin: z.object({ home: z.string().min(1), since: z.number() }).optional(),
+  formerHomes: z.array(z.string()).optional(),
 });
 
 const stored = z.object({
@@ -189,8 +211,7 @@ export type RemoveResult =
   | { ok: false; unknown: string[] };
 
 /**
- * Forgets accounts. Each target is a registry id or an absolute path (how an unregistered
- * suggestion is addressed). Every removed directory is added to `hidden` and every chat
+ * Forgets accounts. Each target is a registry id or an absolute path. Every removed directory is added to `hidden` and every chat
  * binding to a removed account is dropped. Nothing on disk or in the Keychain is touched.
  *
  * All or nothing: one unknown target refuses the whole request, so a row made of several
@@ -253,11 +274,3 @@ function withoutAccounts(
   return kept;
 }
 
-/** Lets hidden directories back into discovery. Accounts stay removed; the directory comes
- *  back as a suggestion to add again. */
-export function unhideHomes(registry: Registry, homes: readonly string[]): { registry: Registry; restored: string[] } {
-  const before = registry.hidden ?? [];
-  const asked = new Set(homes.map(canonical).filter((home) => home !== ""));
-  const restored = before.filter((home) => asked.has(home)).sort();
-  return { registry: { ...registry, hidden: before.filter((home) => !asked.has(home)) }, restored };
-}

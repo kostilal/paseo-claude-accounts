@@ -11,31 +11,32 @@ import {
   loginAccount,
   removeAccount,
   snapshotRpc,
-  unhideAccount,
   type AccountView,
-  type HiddenView,
 } from "../shared/accounts.ts";
 import { loginName } from "../shared/identity.ts";
+import { accountLabel } from "../shared/naming.ts";
 import { switchAllRpc } from "../shared/switch.ts";
 import { setDefaultRpc } from "../shared/defaults.ts";
 import { type Strings, usageErrorText } from "../shared/i18n.ts";
 import { detectAppLocale, usePreferences, useStrings } from "./locale.ts";
-import { PROVIDERS, type ProviderId, providerForHome } from "../shared/providers.ts";
+import { PROVIDERS, type ProviderId } from "../shared/providers.ts";
 import { formatReset, formatWait, measuredText, planName, providerName, savedAtText, tightestOf } from "./format.ts";
 import { ForecastCard } from "./forecast.tsx";
 import { revealNotice } from "./reveal-notice.ts";
 import { AccountRing } from "./ring.tsx";
+import { SignInHelp } from "./signInHelp.tsx";
 import { typeScale } from "./typography.ts";
 import { Banner, Button, Card, Chip, EmptyState, Meter, RADIUS, Screen, ScreenHeader, SectionLabel, Skeleton, TrashDot } from "./ui.tsx";
 
-/** A row is named by its login, whose it is first, falling back to the directory name. */
+/** A row is named by its login, whose it is first, falling back to the directory name. A row
+ *  with no login is named by the one its account remembers. */
 function loginTitle(row: AccountView, strings: Strings): string {
-  return loginName(row, strings.personalAccount, row.name !== "" ? row.name : strings.notLoggedIn);
+  const login = !row.loggedIn && row.lastLogin !== null ? row.lastLogin : row;
+  return loginName(login, strings.personalAccount, accountLabel(row.name, strings));
 }
 
-function shortenPath(path: string): string {
-  return path.replace(/^\/Users\/[^/]+/, "~");
-}
+/** How long before a login ends the row asks for a new sign-in. */
+const LOGIN_ENDS_SOON_MS = 5 * 24 * 3_600_000;
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -147,11 +148,12 @@ function MoveAllButton({ theme, state }: { theme: PluginTheme; state: MoveAllSta
 }
 
 function moveAllSummary(
-  result: { code: string; moved: number; failed: number; skipped: number },
+  result: { code: string; moved: number; failed: number; skipped: number; deferred: number },
   strings: Strings,
 ): string {
   if (result.code !== "") return strings.moveAllError;
   const parts = [strings.moveAllDone.replace("{moved}", String(result.moved))];
+  if (result.deferred > 0) parts.push(strings.moveAllAfterTurn.replace("{deferred}", String(result.deferred)));
   if (result.skipped > 0) parts.push(strings.moveAllBusy.replace("{skipped}", String(result.skipped)));
   if (result.failed > 0) parts.push(strings.moveAllFailed.replace("{failed}", String(result.failed)));
   return parts.join(" · ");
@@ -212,6 +214,8 @@ function LoginCard({
     return null;
   };
   const loginState = terminalNotice(logIn, row.id, strings.loginFailed);
+  const endsIn = row.loggedIn && row.loginEndsAt !== null ? row.loginEndsAt - now : null;
+  const endsSoon = endsIn !== null && endsIn < LOGIN_ENDS_SOON_MS;
 
   const resetSuffix = (bar: { resetsAt: string } | null) =>
     bar !== null && Number.isFinite(Date.parse(bar.resetsAt))
@@ -279,6 +283,11 @@ function LoginCard({
       {row.loggedIn && row.usage === "expired" && (
         <Text style={{ ...typeScale.meta, color: theme.colors.statusDanger }}>{strings.usageExpired}</Text>
       )}
+      {endsSoon && (
+        <Text style={{ ...typeScale.meta, color: theme.colors.statusWarning }}>
+          {strings.loginEndsSoon.replace("{wait}", formatWait(Math.max(0, endsIn ?? 0), strings))}
+        </Text>
+      )}
       {row.heldUntil !== null && row.heldUntil > now && (
         <Text style={{ ...typeScale.meta, color: theme.colors.statusWarning }}>
           {strings.refreshHeld.replace("{wait}", formatWait(row.heldUntil - now, strings))}
@@ -289,7 +298,7 @@ function LoginCard({
         {row.loggedIn && (row.usage === "unauthorised" || row.usage === "error") && revealFailure === null && (
           <Button theme={theme} label={strings.showUsage} variant="ghost" disabled={showUsage.isPending} onPress={onShowUsage} />
         )}
-        {(!row.loggedIn || row.usage === "expired") && (
+        {(!row.loggedIn || row.usage === "expired" || endsSoon) && (
           <Button theme={theme} label={strings.logIn} variant="ghost" disabled={logIn.isPending} onPress={onLogIn} />
         )}
         <MoveAllButton theme={theme} state={moving} />
@@ -311,7 +320,6 @@ export function AccountsSurface({ theme, layout }: PluginSurfaceProps) {
   const startLogin = useRpc(loginAccount);
   const doConnect = useRpc(connectAccount);
   const doRemove = useRpc(removeAccount);
-  const doUnhide = useRpc(unhideAccount);
   const doMoveAll = useRpc(switchAllRpc);
   const saveDefault = useRpc(setDefaultRpc);
   const queryClient = useQueryClient();
@@ -378,21 +386,27 @@ export function AccountsSurface({ theme, layout }: PluginSurfaceProps) {
       ),
   });
 
+  // A Claude sign-in started from a card goes on in a window: Paseo keeps a window's field above
+  // the keyboard, which a card on the screen cannot. The window closes once the account has moved
+  // to the directory it signed in to (or was renamed after its login).
+  const [signingIn, setSigningIn] = useState<{ row: string; home: string; title: string; terminal: string } | null>(null);
   const logIn = useMutation({
     mutationFn: (account: string) => startLogin({ account }),
-    onSuccess: invalidate,
+    onSuccess: (result, account) => {
+      invalidate();
+      const row = (data?.accounts ?? []).find((candidate) => candidate.id === account);
+      if (result.code !== "" || result.terminal === "" || row?.provider !== "claude") return;
+      setSigningIn({ row: account, home: row.home, title: loginTitle(row, strings), terminal: result.terminal });
+    },
   });
-
-  const add = useMutation({
-    // Use the suggestion's own provider, so a discovered `~/.codex-*` is not registered as Claude.
-    mutationFn: (home: string) =>
-      doConnect({ provider: providerForHome(home) ?? "claude", home, label: "", login: false }),
-    onSuccess: invalidate,
-  });
+  useEffect(() => {
+    if (signingIn === null || data === undefined) return;
+    const row = data.accounts.find((candidate) => candidate.id === signingIn.row);
+    if (row === undefined || row.home !== signingIn.home) setSigningIn(null);
+  }, [data, signingIn]);
 
   // Keyed by row `id` so only the pressed row asks. A registered row is a login and may span
-  // several directories, so it sends all its `accountIds`; a suggestion sends its path, which
-  // the server then hides from discovery.
+  // several directories, so it sends all its `accountIds`.
   const [confirming, setConfirming] = useState<string | null>(null);
   const remove = useMutation({
     mutationFn: (input: { row: string; accounts: string[] }) => doRemove({ accounts: input.accounts }),
@@ -464,7 +478,9 @@ export function AccountsSurface({ theme, layout }: PluginSurfaceProps) {
     else if (mine && moveAll.data !== undefined) label = moveAllSummary(moveAll.data, strings);
     else if (armed === row.id) label = strings.moveAllConfirm;
     return {
-      available: row.registered && row.loggedIn && row.switchTo !== "",
+      // Not Codex: its chats keep their conversation in their account's folder and cannot move;
+      // its Default chip sets the account for new chats.
+      available: row.registered && row.loggedIn && row.switchTo !== "" && row.provider !== "codex",
       label,
       armed: armed === row.id,
       pending: moveAll.isPending,
@@ -480,23 +496,6 @@ export function AccountsSurface({ theme, layout }: PluginSurfaceProps) {
     };
   };
 
-  // Collapsed by default. Restoring only lets a directory back into discovery, where it
-  // reappears as a suggestion.
-  const [showingHidden, setShowingHidden] = useState(false);
-  const restore = useMutation({
-    mutationFn: (home: string) => doUnhide({ homes: [home] }),
-    onSuccess: (result) => {
-      if (result.code !== "") return;
-      void queryClient.invalidateQueries({ queryKey: overviewKey });
-    },
-  });
-  const restoreNotice = (row: HiddenView): string | null => {
-    if (restore.variables !== row.home) return null;
-    if (restore.isError) return `${strings.restoreFailed} ${errorText(restore.error)}`;
-    if (restore.data?.code === "registry-unreadable") return strings.deleteRegistryUnreadable;
-    return null;
-  };
-
   const [adding, setAdding] = useState(false);
   const [provider, setProvider] = useState<ProviderId>("claude");
   const connect = useMutation({
@@ -504,12 +503,12 @@ export function AccountsSurface({ theme, layout }: PluginSurfaceProps) {
     onSuccess: invalidate,
   });
 
-  // A registered directory with no login is not an account, so it gets no row; a discovered
-  // directory for a login already listed is not a suggestion.
+  // Logged-in accounts, which the forecast reads.
   const registered = (data?.accounts ?? []).filter((account) => account.registered && account.loggedIn);
+  // Every account the person added, the ones with no login last, each offering Log in: one whose
+  // login ended or was written over, or one whose sign-in never finished, never vanishes.
+  const listed = [...registered, ...(data?.accounts ?? []).filter((account) => account.registered && !account.loggedIn)];
   const metered = registered.filter((account) => account.provider === "claude");
-  const knownKeys = new Set(registered.map((account) => account.key));
-  const suggested = (data?.accounts ?? []).filter((account) => !account.registered && !knownKeys.has(account.key));
 
   const addButton = (
     <Button theme={theme} label={strings.addAccount} icon="Plus" onPress={() => setAdding(true)} />
@@ -566,7 +565,7 @@ export function AccountsSurface({ theme, layout }: PluginSurfaceProps) {
 
           {metered.length > 0 && <ForecastCard theme={theme} layout={layout} strings={strings} locale={locale} rows={metered} />}
 
-          {registered.length === 0 ? (
+          {listed.length === 0 ? (
             <Card theme={theme}>
               <EmptyState theme={theme} icon="Users" title={strings.noAccountsTitle} detail={strings.noAccountsDetail} />
               <View style={{ alignItems: "center" }}>
@@ -575,7 +574,7 @@ export function AccountsSurface({ theme, layout }: PluginSurfaceProps) {
             </Card>
           ) : (
             <>
-              {registered.map((row) => (
+              {listed.map((row) => (
                 <LoginCard
                   key={row.id}
                   theme={theme}
@@ -595,89 +594,6 @@ export function AccountsSurface({ theme, layout }: PluginSurfaceProps) {
             </>
           )}
 
-          {suggested.length > 0 && (
-            <>
-              <SectionLabel theme={theme}>{strings.suggestions}</SectionLabel>
-              {suggested.map((account) => (
-                <Card key={account.id} theme={theme}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                    <AccountRing theme={theme} size={28} provider={account.provider} tightest={null} />
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={{ ...typeScale.title, color: theme.colors.foreground }} numberOfLines={1}>
-                        {loginTitle(account, strings)}
-                      </Text>
-                      <Text style={{ ...typeScale.meta, color: theme.colors.foregroundMuted }} numberOfLines={1}>
-                        {shortenPath(account.home || account.id)}
-                      </Text>
-                    </View>
-                    <Button
-                      theme={theme}
-                      label={strings.add}
-                      variant="ghost"
-                      disabled={add.isPending && add.variables === account.id}
-                      onPress={() => add.mutate(account.id)}
-                    />
-                    <DeleteButton theme={theme} strings={strings} state={deleteState(account)} title={loginTitle(account, strings)} />
-                  </View>
-                  <DeleteConfirm
-                    theme={theme}
-                    strings={strings}
-                    state={deleteState(account)}
-                    question={strings.deleteSuggestionConfirm}
-                  />
-                  {add.isError && add.variables === account.id && (
-                    <Banner theme={theme} tone="bad" text={errorText(add.error)} />
-                  )}
-                </Card>
-              ))}
-            </>
-          )}
-
-          {data.hidden.length > 0 && (
-            <>
-              <View style={{ flexDirection: "row" }}>
-                <Button
-                  theme={theme}
-                  label={showingHidden ? strings.collapseHidden : `${strings.showHidden} (${data.hidden.length})`}
-                  icon={showingHidden ? undefined : "Eye"}
-                  variant="ghost"
-                  onPress={() => setShowingHidden(!showingHidden)}
-                />
-              </View>
-              {showingHidden && (
-                <>
-                  <Text style={{ ...typeScale.meta, color: theme.colors.foregroundMuted }}>{strings.hiddenHint}</Text>
-                  {data.hidden.map((row) => {
-                    const notice = restoreNotice(row);
-                    return (
-                      <Card key={row.home} theme={theme}>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                          <View style={{ flex: 1, gap: 2 }}>
-                            <Text style={{ ...typeScale.title, color: theme.colors.foreground }} numberOfLines={1}>
-                              {row.loggedIn
-                                ? loginName(row, strings.personalAccount, row.name)
-                                : row.name}
-                            </Text>
-                            <Text style={{ ...typeScale.meta, color: theme.colors.foregroundMuted }} numberOfLines={1}>
-                              {row.loggedIn ? shortenPath(row.home) : `${shortenPath(row.home)} · ${strings.hiddenNoLogin}`}
-                            </Text>
-                          </View>
-                          <Button
-                            theme={theme}
-                            label={strings.restore}
-                            variant="ghost"
-                            disabled={restore.isPending && restore.variables === row.home}
-                            onPress={() => restore.mutate(row.home)}
-                          />
-                        </View>
-                        {notice !== null && <Banner theme={theme} tone="bad" text={notice} />}
-                      </Card>
-                    );
-                  })}
-                </>
-              )}
-            </>
-          )}
         </>
       ) : isError ? (
         <Banner
@@ -692,6 +608,18 @@ export function AccountsSurface({ theme, layout }: PluginSurfaceProps) {
           <Skeleton theme={theme} height={150} radius={RADIUS.card} />
         </>
       )}
+
+      <Modal
+        title={signingIn === null ? strings.logIn : `${strings.logIn} · ${signingIn.title}`}
+        open={signingIn !== null}
+        onOpenChange={(open) => {
+          if (!open) setSigningIn(null);
+        }}
+      >
+        <Modal.Content>
+          {signingIn !== null && <SignInHelp theme={theme} strings={strings} terminal={signingIn.terminal} />}
+        </Modal.Content>
+      </Modal>
 
       <Modal title={strings.addAccount} open={adding} onOpenChange={setAdding}>
         <Modal.Content>
@@ -712,6 +640,9 @@ export function AccountsSurface({ theme, layout }: PluginSurfaceProps) {
             <Text style={{ ...typeScale.body, color: theme.colors.foregroundMuted }}>{strings.loginHint}</Text>
             {connect.data !== undefined && connect.data.code === "" && (
               <Banner theme={theme} tone="info" text={strings.loginOpened} />
+            )}
+            {connect.data !== undefined && connect.data.code === "" && connect.data.terminal !== "" && provider === "claude" && (
+              <SignInHelp theme={theme} strings={strings} terminal={connect.data.terminal} />
             )}
             {connect.data !== undefined && connect.data.code === "no-workspace" && (
               <Banner theme={theme} tone="bad" text={strings.noWorkspace} />

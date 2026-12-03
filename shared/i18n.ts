@@ -5,6 +5,7 @@ export interface Strings {
   accounts: string;
   screenSubtitle: string;
   notLoggedIn: string;
+  newAccount: string;
   /** Whose an account is when it is the person's own rather than a company seat. */
   personalAccount: string;
   logIn: string;
@@ -51,6 +52,7 @@ export interface Strings {
   switchProviderMismatch: string;
   switchNotApplied: string;
   switchBusy: string;
+  pillPending: string;
   pillAgentUnknown: string;
   pillLoadFailed: string;
   retry: string;
@@ -62,13 +64,11 @@ export interface Strings {
   /** The login new chats open on, set by "Move all chats here". */
   defaultAccount: string;
   addAccount: string;
-  add: string;
   chooseProvider: string;
   providerNotSupported: string;
   loginHint: string;
   loginOpened: string;
   cancel: string;
-  suggestions: string;
   noAccountsTitle: string;
   noAccountsDetail: string;
   settingsTitle: string;
@@ -94,17 +94,10 @@ export interface Strings {
   /** Delete only forgets: every confirm says the folder and login stay. */
   deleteAccount: string;
   deleteConfirm: string;
-  deleteSuggestionConfirm: string;
   deleteYes: string;
   deleteFailed: string;
   deleteRegistryUnreadable: string;
   /** A collapsible list of hidden folders, each with a Restore button. */
-  showHidden: string;
-  collapseHidden: string;
-  hiddenHint: string;
-  hiddenNoLogin: string;
-  restore: string;
-  restoreFailed: string;
   /** Moves every chat in every workspace onto one account. Every state is the button's own
    *  label, so keep them short. */
   moveAllChats: string;
@@ -117,6 +110,7 @@ export interface Strings {
    *  `{failed}` are replaced with counts. */
   moveAllDone: string;
   moveAllBusy: string;
+  moveAllAfterTurn: string;
   moveAllFailed: string;
   moveAllError: string;
   /** The default that picks by allowance as each chat opens. */
@@ -267,6 +261,16 @@ export interface Strings {
   forecastOutNoWeek: string;
   forecastOutNoReset: string;
   forecastOutNoCapacity: string;
+  forecastOutLoggedOut: string;
+  signInElsewhere: string;
+  signInWaitingLink: string;
+  openSignInLink: string;
+  signInCodePlaceholder: string;
+  sendSignInCode: string;
+  signInCodeSent: string;
+  signInCodeRefused: string;
+  signInTerminalGone: string;
+  loginEndsSoon: string;
   forecastAssumptionsHeading: string;
   forecastAssumePercentOnly: string;
   forecastAssumeSteadyPace: string;
@@ -288,6 +292,7 @@ const en: Strings = {
   accounts: "Accounts",
   screenSubtitle: "Your accounts and their limits. A chat's account is changed in the pill above it.",
   notLoggedIn: "Not logged in",
+  newAccount: "New account",
   personalAccount: "Personal",
   logIn: "Log in",
   noWorkspace: "Open a workspace first: a terminal needs one to live in",
@@ -327,7 +332,8 @@ const en: Strings = {
   switchArchived: "This chat is archived, and restarting it would bring it back from the archive",
   switchProviderMismatch: "That account belongs to another provider than this chat",
   switchNotApplied: "The chat restarted but did not take that account, so its previous one is kept",
-  switchBusy: "This will interrupt the current turn. Press again to switch anyway.",
+  switchBusy: "Switches once this turn is done. Press again to switch now: the turn is cut off.",
+  pillPending: "This chat moves here once its work is done, or when it next opens.",
   pillAgentUnknown: "Can't see this chat yet.",
   pillLoadFailed: "Could not load accounts.",
   retry: "Retry",
@@ -338,13 +344,11 @@ const en: Strings = {
   pillEmptyDetail: "Add one in Accounts first.",
   defaultAccount: "Default",
   addAccount: "Add account",
-  add: "Add",
   chooseProvider: "Provider",
   providerNotSupported: "Not supported yet",
   loginHint: "A terminal and a browser will open on the daemon machine. Log in to the account you want to add.",
   loginOpened: "The login terminal is open. Approve in the browser and come back; the account appears here by itself.",
   cancel: "Cancel",
-  suggestions: "Found on this machine",
   noAccountsTitle: "No accounts yet",
   noAccountsDetail: "Log in to the first one; chats can then switch between subscriptions.",
   settingsTitle: "Accounts",
@@ -356,33 +360,27 @@ const en: Strings = {
   settingsPulseHint: "Each login's 5-hour and weekly usage, and a notice when a window passes 80 or 95 percent, in Paseo Pulse. Off: Pulse gets no readings and no notices. Accounts are shown as Account 1, 2, … with no email.",
   settingsHint: "Changes apply immediately.",
   defaultSetting: "Default account for new chats",
-  defaultSettingNone: "Not set: a chat uses its folder's login",
-  defaultSettingHint: "A new chat opens on this account. Auto picks, as each chat opens, the account whose week resets soonest while it has room. Existing chats keep theirs; to move them, use \"Move all chats here\" on the Accounts screen.",
+  defaultSettingNone: "Not set: a new chat waits until you choose one",
+  defaultSettingHint: "A new chat opens on this account. Auto picks, as each chat opens, the account whose week resets soonest while it has room. A chat that already has an account keeps it, and one that has none gets this one when it next opens; to move them all, use \"Move all chats here\" on the Accounts screen.",
   defaultSettingEmpty: "No accounts yet. Log in to one on the Accounts screen to choose it here.",
   defaultSettingFailed: "Could not save the default account.",
   refuseDefaultGone: "The default account for new chats is no longer in the list. Choose another in Settings → Plugins → Claude Accounts.",
   refuseDefaultMissingDir: "The folder of the default account \"{label}\" is gone. Choose another default in Settings → Plugins → Claude Accounts.",
-  refuseNotSet: "This chat has no Claude account: nobody is logged in to {dir} and no default account is set. Choose one in Settings → Plugins → Claude Accounts, or log in on the Accounts screen.",
-  refuseNoAccounts: "This chat has no Claude account: nobody is logged in to {dir} and no account has been added. Log in to one on the Accounts screen, then choose it in Settings → Plugins → Claude Accounts.",
+  refuseNotSet: "This chat has no Claude account, and no default account is set. Choose one in Settings → Plugins → Claude Accounts or with Default on the Accounts screen.",
+  refuseNoAccounts: "This chat has no Claude account: none has been added. Add one with Add account on the Accounts screen.",
   pillUnread: "…",
   deleteAccount: "Delete",
   deleteConfirm: "Remove this account from the list? Its folder and login stay where they are.",
-  deleteSuggestionConfirm: "Hide this from the list? Its folder and login stay where they are.",
   deleteYes: "Yes",
   deleteFailed: "Could not delete.",
   deleteRegistryUnreadable: "The accounts file could not be read, so nothing was deleted.",
-  showHidden: "Show hidden",
-  collapseHidden: "Hide the list",
-  hiddenHint: "A restored folder comes back under “Found on this machine”, where it can be added again.",
-  hiddenNoLogin: "not found or not logged in",
-  restore: "Restore",
-  restoreFailed: "Could not restore.",
   moveAllChats: "Move all chats here",
   newChatsHere: "New chats here",
   moveAllConfirm: "Press again to move",
   moveAllRunning: "Moving…",
   moveAllDone: "Moved {moved}",
-  moveAllBusy: "left alone: {skipped}",
+  moveAllBusy: "on next open: {skipped}",
+  moveAllAfterTurn: "after their turn: {deferred}",
   moveAllFailed: "{failed} failed",
   moveAllError: "Could not move",
   defaultSettingAuto: "Auto",
@@ -391,9 +389,9 @@ const en: Strings = {
   workspaceHint: "Every new chat opens on this. Open chats keep theirs; the pill above a chat switches that chat.",
   workspaceAuto: "Auto (now {label})",
   workspaceAutoNone: "Auto",
-  refuseAskedUnknown: "This chat was started with PASEO_CLAUDE_ACCOUNT={label}, and there is no such Claude account. Use the account's id (its folder name: work for ~/.claude-work), or @auto.",
+  refuseAskedUnknown: "This chat was started with PASEO_CLAUDE_ACCOUNT={label}, and there is no such Claude account. Use the account's id as the Accounts screen names it (anna for anna@example.com), or @auto.",
   refuseAskedMissingDir: "This chat was started with PASEO_CLAUDE_ACCOUNT={label}, but that account's folder is gone. Log in to it again on the Accounts screen, or start the chat without it.",
-  refuseAutoNone: "This chat has no Claude account: Auto found no logged-in account to pick, and nobody is logged in to {dir}. Log in on the Accounts screen.",
+  refuseAutoNone: "This chat has no Claude account: Auto found no logged-in account to pick. Log in on the Accounts screen.",
   attachTitle: "Claude account",
   attachPickerTitle: "Start this chat on",
   attachSearch: "Search accounts",
@@ -401,7 +399,7 @@ const en: Strings = {
   attachAccountText: "This chat was started on the Claude account {label}.",
   attachAutoText: "This chat was started on the Claude account with the most suitable allowance.",
   pillTitle: "This chat's account",
-  pillHint: "Picking another restarts this chat on it; the conversation carries on.",
+  pillHint: "Picking another moves this chat onto it, right away or once its work is done; the conversation carries on.",
   autoPolicyLabel: "How Auto picks",
   autoPolicyHint: "Among accounts with room. Accounts nearly out of their 5 hours, or full, come last.",
   autoPolicyBurn: "Week that resets soonest first",
@@ -514,6 +512,16 @@ const en: Strings = {
   forecastOutNoWeek: "it reports no weekly window",
   forecastOutNoReset: "the provider gave no reset time for its week",
   forecastOutNoCapacity: "the size of its plan is unknown; set its capacity above",
+  forecastOutLoggedOut: "its login has ended; sign in again to count it",
+  signInElsewhere: "Signing in from another device, like a phone? Open the link there, sign in, then paste the code the page shows.",
+  signInWaitingLink: "Waiting for the sign-in link…",
+  openSignInLink: "Open link",
+  signInCodePlaceholder: "Code from the sign-in page",
+  sendSignInCode: "Send code",
+  signInCodeSent: "Code sent. The account updates here once the sign-in finishes.",
+  signInCodeRefused: "That does not look like a code: paste just the code, as one line.",
+  signInTerminalGone: "This sign-in is no longer open. Press Log in again.",
+  loginEndsSoon: "The login ends in {wait} and cannot be renewed: log in again before then",
   forecastAssumptionsHeading: "What this rests on",
   forecastAssumePercentOnly: "The provider reports percentages and reset times only, so nothing here is in tokens.",
   forecastAssumeSteadyPace: "The recent pace is taken to carry on unchanged.",
@@ -535,6 +543,7 @@ const ru: Strings = {
   accounts: "Аккаунты",
   screenSubtitle: "Твои аккаунты и их лимиты. Аккаунт чата меняется в пилюле над ним.",
   notLoggedIn: "Не выполнен вход",
+  newAccount: "Новый аккаунт",
   personalAccount: "Личный",
   logIn: "Войти",
   noWorkspace: "Сначала открой воркспейс: терминалу нужно в чём-то жить",
@@ -574,7 +583,8 @@ const ru: Strings = {
   switchArchived: "Этот чат в архиве, и перезапуск вернул бы его из архива",
   switchProviderMismatch: "Этот аккаунт другого провайдера, чем чат",
   switchNotApplied: "Чат перезапустился, но не взял этот аккаунт, поэтому остаётся прежний",
-  switchBusy: "Это прервёт текущий ход. Нажми ещё раз, чтобы всё равно переключиться.",
+  switchBusy: "Переключу, когда этот ход закончится. Нажми ещё раз — переключу сейчас, ход оборвётся.",
+  pillPending: "Чат перейдёт сюда, когда закончит работу или откроется снова.",
   pillAgentUnknown: "Пока не вижу этот чат.",
   pillLoadFailed: "Не удалось загрузить аккаунты.",
   retry: "Повторить",
@@ -585,13 +595,11 @@ const ru: Strings = {
   pillEmptyDetail: "Сначала добавь в разделе «Аккаунты».",
   defaultAccount: "Дефолт",
   addAccount: "Добавить аккаунт",
-  add: "Добавить",
   chooseProvider: "Провайдер",
   providerNotSupported: "Пока не поддерживается",
   loginHint: "Откроется терминал и браузер на машине демона. Войди в аккаунт, который хочешь добавить.",
   loginOpened: "Терминал входа открыт. Подтверди в браузере и возвращайся: аккаунт появится здесь сам.",
   cancel: "Отмена",
-  suggestions: "Найдено на этой машине",
   noAccountsTitle: "Аккаунтов пока нет",
   noAccountsDetail: "Войди в первый — и чаты смогут переключаться между подписками.",
   settingsTitle: "Аккаунты",
@@ -603,33 +611,27 @@ const ru: Strings = {
   settingsPulseHint: "Расход 5-часового и недельного окон каждого входа и уведомление, когда окно проходит 80 или 95 процентов, в Paseo Pulse. Выкл: Pulse не получает ни показаний, ни уведомлений. Аккаунты называются Аккаунт 1, 2, … без почты.",
   settingsHint: "Изменения применяются сразу.",
   defaultSetting: "Аккаунт по умолчанию для новых чатов",
-  defaultSettingNone: "Не задан: чат берёт вход своей папки",
-  defaultSettingHint: "Новый чат открывается на этом аккаунте. Авто при открытии каждого чата берёт аккаунт, у которого неделя сбросится раньше всех, пока есть запас. Существующие чаты остаются на своих; перенести их можно кнопкой «Перевести все чаты сюда» на экране аккаунтов.",
+  defaultSettingNone: "Не задан: новый чат не стартует, пока не выберешь аккаунт",
+  defaultSettingHint: "Новый чат открывается на этом аккаунте. Авто при открытии каждого чата берёт аккаунт, у которого неделя сбросится раньше всех, пока есть запас. Чат, у которого аккаунт уже есть, остаётся на нём, а чат без аккаунта получит этот при следующем открытии; перенести все можно кнопкой «Перевести все чаты сюда» на экране аккаунтов.",
   defaultSettingEmpty: "Аккаунтов пока нет. Войди в один на экране аккаунтов, чтобы выбрать его здесь.",
   defaultSettingFailed: "Не удалось сохранить аккаунт по умолчанию.",
   refuseDefaultGone: "Аккаунта по умолчанию для новых чатов больше нет в списке. Выбери другой в разделе Настройки → Плагины → Claude Accounts.",
   refuseDefaultMissingDir: "Папки аккаунта по умолчанию «{label}» больше нет. Выбери другой в разделе Настройки → Плагины → Claude Accounts.",
-  refuseNotSet: "У этого чата нет аккаунта Claude: в {dir} никто не вошёл, а аккаунт по умолчанию не задан. Выбери его в разделе Настройки → Плагины → Claude Accounts или войди на экране аккаунтов.",
-  refuseNoAccounts: "У этого чата нет аккаунта Claude: в {dir} никто не вошёл, и ни одного аккаунта не добавлено. Войди в один на экране аккаунтов и выбери его в разделе Настройки → Плагины → Claude Accounts.",
+  refuseNotSet: "У этого чата нет аккаунта Claude, и аккаунт по умолчанию не задан. Выбери его в разделе Настройки → Плагины → Claude Accounts или кнопкой «Дефолт» на экране аккаунтов.",
+  refuseNoAccounts: "У этого чата нет аккаунта Claude: ни одного аккаунта не добавлено. Добавь его кнопкой «Добавить аккаунт» на экране аккаунтов.",
   pillUnread: "…",
   deleteAccount: "Удалить",
   deleteConfirm: "Убрать аккаунт из списка? Папка и вход останутся.",
-  deleteSuggestionConfirm: "Скрыть из списка? Папка и вход останутся.",
   deleteYes: "Да",
   deleteFailed: "Не удалось удалить.",
   deleteRegistryUnreadable: "Не удалось прочитать файл аккаунтов, поэтому ничего не удалено.",
-  showHidden: "Показать скрытые",
-  collapseHidden: "Свернуть список",
-  hiddenHint: "Возвращённая папка появится в разделе «Найдено на этой машине», оттуда её можно снова добавить.",
-  hiddenNoLogin: "не найдена или без входа",
-  restore: "Вернуть",
-  restoreFailed: "Не удалось вернуть.",
   moveAllChats: "Перевести все чаты сюда",
   newChatsHere: "Новые чаты сюда",
   moveAllConfirm: "Нажми ещё раз",
   moveAllRunning: "Перевожу…",
   moveAllDone: "Переведено: {moved}",
-  moveAllBusy: "оставлено как есть: {skipped}",
+  moveAllBusy: "при открытии: {skipped}",
+  moveAllAfterTurn: "после хода: {deferred}",
   moveAllFailed: "ошибок: {failed}",
   moveAllError: "Не вышло",
   defaultSettingAuto: "Авто",
@@ -638,9 +640,9 @@ const ru: Strings = {
   workspaceHint: "Каждый новый чат открывается на нём. Открытые чаты остаются на своих; пилка над чатом переключает этот чат.",
   workspaceAuto: "Авто (сейчас {label})",
   workspaceAutoNone: "Авто",
-  refuseAskedUnknown: "Этот чат запущен с PASEO_CLAUDE_ACCOUNT={label}, а такого аккаунта Claude нет. Укажи id аккаунта (имя его папки: work для ~/.claude-work) или @auto.",
+  refuseAskedUnknown: "Этот чат запущен с PASEO_CLAUDE_ACCOUNT={label}, а такого аккаунта Claude нет. Укажи id аккаунта, как его называет экран аккаунтов (anna для anna@example.com), или @auto.",
   refuseAskedMissingDir: "Этот чат запущен с PASEO_CLAUDE_ACCOUNT={label}, но папки этого аккаунта больше нет. Войди в него снова на экране аккаунтов или запусти чат без этой переменной.",
-  refuseAutoNone: "У этого чата нет аккаунта Claude: Авто не нашёл ни одного аккаунта со входом, и в {dir} тоже никто не вошёл. Войди на экране аккаунтов.",
+  refuseAutoNone: "У этого чата нет аккаунта Claude: Авто не нашёл ни одного аккаунта со входом. Войди на экране аккаунтов.",
   attachTitle: "Аккаунт Claude",
   attachPickerTitle: "Начать этот чат на",
   attachSearch: "Поиск аккаунтов",
@@ -648,7 +650,7 @@ const ru: Strings = {
   attachAccountText: "Этот чат запущен на аккаунте Claude {label}.",
   attachAutoText: "Этот чат запущен на аккаунте Claude с самым подходящим лимитом.",
   pillTitle: "Аккаунт этого чата",
-  pillHint: "Выбор другого перезапустит этот чат на нём; разговор продолжится.",
+  pillHint: "Выбор другого переведёт этот чат на него, сразу или когда он закончит работу; разговор продолжится.",
   autoPolicyLabel: "Как выбирает Авто",
   autoPolicyHint: "Среди аккаунтов с запасом. Почти исчерпавшие 5 часов и полные идут последними.",
   autoPolicyBurn: "Сначала тот, у кого неделя сбросится раньше",
@@ -761,6 +763,16 @@ const ru: Strings = {
   forecastOutNoWeek: "нет недельного окна",
   forecastOutNoReset: "провайдер не дал время сброса недели",
   forecastOutNoCapacity: "размер тарифа неизвестен: задай ёмкость выше",
+  forecastOutLoggedOut: "вход закончился: войди снова, чтобы он учитывался",
+  signInElsewhere: "Входишь с другого устройства, например с телефона? Открой там ссылку, войди и вставь код, который покажет страница.",
+  signInWaitingLink: "Жду ссылку для входа…",
+  openSignInLink: "Открыть ссылку",
+  signInCodePlaceholder: "Код со страницы входа",
+  sendSignInCode: "Отправить код",
+  signInCodeSent: "Код отправлен. Аккаунт обновится здесь, когда вход завершится.",
+  signInCodeRefused: "Это не похоже на код: вставь только сам код, одной строкой.",
+  signInTerminalGone: "Этот вход уже закрыт. Нажми «Войти» ещё раз.",
+  loginEndsSoon: "Вход закончится через {wait}, продлить его нельзя: войди заново до этого",
   forecastAssumptionsHeading: "На чём это держится",
   forecastAssumePercentOnly: "Провайдер отдаёт только проценты и время сброса, поэтому токенов здесь нет.",
   forecastAssumeSteadyPace: "Считается, что недавний темп сохранится.",
@@ -782,6 +794,7 @@ const uk: Strings = {
   accounts: "Акаунти",
   screenSubtitle: "Твої акаунти та їхні ліміти. Акаунт чату змінюється в пілюлі над ним.",
   notLoggedIn: "Вхід не виконано",
+  newAccount: "Новий акаунт",
   personalAccount: "Особистий",
   logIn: "Увійти",
   noWorkspace: "Спочатку відкрий воркспейс: терміналу потрібно десь жити",
@@ -821,7 +834,8 @@ const uk: Strings = {
   switchArchived: "Цей чат в архіві, і перезапуск повернув би його з архіву",
   switchProviderMismatch: "Цей акаунт іншого провайдера, ніж чат",
   switchNotApplied: "Чат перезапустився, але не взяв цей акаунт, тому лишається попередній",
-  switchBusy: "Це перерве поточний хід. Натисни ще раз, щоб усе одно перемкнути.",
+  switchBusy: "Перемкну, коли цей хід закінчиться. Натисни ще раз — перемкну зараз, хід обірветься.",
+  pillPending: "Чат перейде сюди, коли закінчить роботу або відкриється знову.",
   pillAgentUnknown: "Поки не бачу цей чат.",
   pillLoadFailed: "Не вдалося завантажити акаунти.",
   retry: "Повторити",
@@ -832,13 +846,11 @@ const uk: Strings = {
   pillEmptyDetail: "Спочатку додай у розділі «Акаунти».",
   defaultAccount: "Дефолт",
   addAccount: "Додати акаунт",
-  add: "Додати",
   chooseProvider: "Провайдер",
   providerNotSupported: "Поки не підтримується",
   loginHint: "Відкриється термінал і браузер на машині демона. Увійди в акаунт, який хочеш додати.",
   loginOpened: "Термінал входу відкрито. Підтверди в браузері й повертайся: акаунт з'явиться тут сам.",
   cancel: "Скасувати",
-  suggestions: "Знайдено на цій машині",
   noAccountsTitle: "Акаунтів поки немає",
   noAccountsDetail: "Увійди в перший — і чати зможуть перемикатися між підписками.",
   settingsTitle: "Акаунти",
@@ -850,33 +862,27 @@ const uk: Strings = {
   settingsPulseHint: "Витрата 5-годинного й тижневого вікон кожного входу та сповіщення, коли вікно проходить 80 або 95 відсотків, у Paseo Pulse. Вимк.: Pulse не отримує ні показань, ні сповіщень. Акаунти називаються Акаунт 1, 2, … без пошти.",
   settingsHint: "Зміни застосовуються одразу.",
   defaultSetting: "Акаунт за замовчуванням для нових чатів",
-  defaultSettingNone: "Не задано: чат бере вхід своєї теки",
-  defaultSettingHint: "Новий чат відкривається на цьому акаунті. Авто під час відкриття кожного чату бере акаунт, у якого тиждень відкотиться найраніше, поки є запас. Наявні чати лишаються на своїх; перенести їх можна кнопкою «Перевести всі чати сюди» на екрані акаунтів.",
+  defaultSettingNone: "Не задано: новий чат не стартує, поки не обереш акаунт",
+  defaultSettingHint: "Новий чат відкривається на цьому акаунті. Авто під час відкриття кожного чату бере акаунт, у якого тиждень відкотиться найраніше, поки є запас. Чат, у якого акаунт уже є, лишається на ньому, а чат без акаунта отримає цей під час наступного відкриття; перенести всі можна кнопкою «Перевести всі чати сюди» на екрані акаунтів.",
   defaultSettingEmpty: "Акаунтів поки немає. Увійди в один на екрані акаунтів, щоб обрати його тут.",
   defaultSettingFailed: "Не вдалося зберегти акаунт за замовчуванням.",
   refuseDefaultGone: "Акаунта за замовчуванням для нових чатів більше немає у списку. Обери інший у розділі Налаштування → Плагіни → Claude Accounts.",
   refuseDefaultMissingDir: "Теки акаунта за замовчуванням «{label}» більше немає. Обери інший у розділі Налаштування → Плагіни → Claude Accounts.",
-  refuseNotSet: "Цей чат не має акаунта Claude: у {dir} ніхто не увійшов, а акаунт за замовчуванням не задано. Обери його в розділі Налаштування → Плагіни → Claude Accounts або увійди на екрані акаунтів.",
-  refuseNoAccounts: "Цей чат не має акаунта Claude: у {dir} ніхто не увійшов, і жодного акаунта не додано. Увійди в один на екрані акаунтів і обери його в розділі Налаштування → Плагіни → Claude Accounts.",
+  refuseNotSet: "Цей чат не має акаунта Claude, і акаунт за замовчуванням не задано. Обери його в розділі Налаштування → Плагіни → Claude Accounts або кнопкою «Дефолт» на екрані акаунтів.",
+  refuseNoAccounts: "Цей чат не має акаунта Claude: жодного акаунта не додано. Додай його кнопкою «Додати акаунт» на екрані акаунтів.",
   pillUnread: "…",
   deleteAccount: "Видалити",
   deleteConfirm: "Прибрати акаунт зі списку? Тека й вхід залишаться.",
-  deleteSuggestionConfirm: "Сховати зі списку? Тека й вхід залишаться.",
   deleteYes: "Так",
   deleteFailed: "Не вдалося видалити.",
   deleteRegistryUnreadable: "Не вдалося прочитати файл акаунтів, тому нічого не видалено.",
-  showHidden: "Показати приховані",
-  collapseHidden: "Згорнути список",
-  hiddenHint: "Повернена тека з’явиться в розділі «Знайдено на цій машині», звідти її можна знову додати.",
-  hiddenNoLogin: "не знайдена або без входу",
-  restore: "Повернути",
-  restoreFailed: "Не вдалося повернути.",
   moveAllChats: "Перевести всі чати сюди",
   newChatsHere: "Нові чати сюди",
   moveAllConfirm: "Натисни ще раз",
   moveAllRunning: "Переводжу…",
   moveAllDone: "Переведено: {moved}",
-  moveAllBusy: "залишено як є: {skipped}",
+  moveAllBusy: "при відкритті: {skipped}",
+  moveAllAfterTurn: "після ходу: {deferred}",
   moveAllFailed: "помилок: {failed}",
   moveAllError: "Не вдалося",
   defaultSettingAuto: "Авто",
@@ -885,9 +891,9 @@ const uk: Strings = {
   workspaceHint: "Кожен новий чат відкривається на ньому. Відкриті чати лишаються на своїх; пілка над чатом перемикає цей чат.",
   workspaceAuto: "Авто (зараз {label})",
   workspaceAutoNone: "Авто",
-  refuseAskedUnknown: "Цей чат запущено з PASEO_CLAUDE_ACCOUNT={label}, а такого акаунта Claude немає. Вкажи id акаунта (назву його теки: work для ~/.claude-work) або @auto.",
+  refuseAskedUnknown: "Цей чат запущено з PASEO_CLAUDE_ACCOUNT={label}, а такого акаунта Claude немає. Вкажи id акаунта, як його називає екран акаунтів (anna для anna@example.com), або @auto.",
   refuseAskedMissingDir: "Цей чат запущено з PASEO_CLAUDE_ACCOUNT={label}, але теки цього акаунта більше немає. Увійди в нього знову на екрані акаунтів або запусти чат без цієї змінної.",
-  refuseAutoNone: "Цей чат не має акаунта Claude: Авто не знайшов жодного акаунта зі входом, і в {dir} теж ніхто не увійшов. Увійди на екрані акаунтів.",
+  refuseAutoNone: "Цей чат не має акаунта Claude: Авто не знайшов жодного акаунта зі входом. Увійди на екрані акаунтів.",
   attachTitle: "Акаунт Claude",
   attachPickerTitle: "Почати цей чат на",
   attachSearch: "Пошук акаунтів",
@@ -895,7 +901,7 @@ const uk: Strings = {
   attachAccountText: "Цей чат запущено на акаунті Claude {label}.",
   attachAutoText: "Цей чат запущено на акаунті Claude з найпридатнішим лімітом.",
   pillTitle: "Акаунт цього чату",
-  pillHint: "Вибір іншого перезапустить цей чат на ньому; розмова продовжиться.",
+  pillHint: "Вибір іншого переведе цей чат на нього, одразу або коли він закінчить роботу; розмова продовжиться.",
   autoPolicyLabel: "Як обирає Авто",
   autoPolicyHint: "Серед акаунтів із запасом. Майже вичерпані за 5 годин і повні йдуть останніми.",
   autoPolicyBurn: "Спершу той, у кого тиждень скинеться раніше",
@@ -1008,6 +1014,16 @@ const uk: Strings = {
   forecastOutNoWeek: "немає тижневого вікна",
   forecastOutNoReset: "провайдер не дав час скидання тижня",
   forecastOutNoCapacity: "розмір тарифу невідомий: задай ємність вище",
+  forecastOutLoggedOut: "вхід закінчився: увійди знову, щоб він враховувався",
+  signInElsewhere: "Входиш з іншого пристрою, наприклад з телефона? Відкрий там посилання, увійди й встав код, який покаже сторінка.",
+  signInWaitingLink: "Чекаю на посилання для входу…",
+  openSignInLink: "Відкрити посилання",
+  signInCodePlaceholder: "Код зі сторінки входу",
+  sendSignInCode: "Надіслати код",
+  signInCodeSent: "Код надіслано. Акаунт оновиться тут, коли вхід завершиться.",
+  signInCodeRefused: "Це не схоже на код: встав лише сам код, одним рядком.",
+  signInTerminalGone: "Цей вхід уже закрито. Натисни «Увійти» ще раз.",
+  loginEndsSoon: "Вхід закінчиться через {wait}, подовжити його не можна: увійди знову до того",
   forecastAssumptionsHeading: "На чому це тримається",
   forecastAssumePercentOnly: "Провайдер віддає лише відсотки й час скидання, тому токенів тут немає.",
   forecastAssumeSteadyPace: "Вважається, що нещодавній темп збережеться.",

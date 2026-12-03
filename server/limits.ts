@@ -14,6 +14,8 @@ export interface UsageInfo {
   measuredAt: number;
   /** While the usage endpoint rate-limits, when it may be asked again; null otherwise. */
   heldUntil: number | null;
+  /** When the login the reading was taken with ends, ms since the epoch; null when unknown. */
+  loginEndsAt?: number | null;
 }
 
 /** One window as a listener hears it. */

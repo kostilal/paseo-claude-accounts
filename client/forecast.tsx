@@ -87,6 +87,8 @@ function exclusionText(reason: ForecastExclusion, strings: Strings): string {
       return strings.forecastOutNoReset;
     case "no-capacity":
       return strings.forecastOutNoCapacity;
+    case "logged-out":
+      return strings.forecastOutLoggedOut;
   }
 }
 

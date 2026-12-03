@@ -177,7 +177,7 @@ const none = z.object({});
 const agentId = z.string().min(1).describe("The chat's full id, not a short one");
 const account = z.string().min(1).describe("switchTo of a row in accounts");
 
-// `hidden` lists directories the user took off the list; nobody asks about them by voice.
+// `hidden` is always empty now that nothing is discovered.
 const OVERVIEW_FIELDS = ["accounts", "error", "overridingVar"];
 
 // `bound` is left out on purpose: `account` is the answer, and `note` says when the record differs.
@@ -270,12 +270,13 @@ export const OPERATIONS: AccountsOperation[] = [
     contract: switchAccountRpc,
     title: "Move a chat to another account",
     description:
-      "Restart one chat on another account of the same provider; the conversation carries on and other chats keep theirs. A turn in progress is cut off (interrupted). applied: verified (the new session opened on it), next-open (a closed chat takes it when opened), pending (restart still running), unverified. A code says it was refused or failed: not-applied or reload-failed (the chat kept its account), or what chat_move_check lists.",
+      "Restart one chat on another account of the same provider; the conversation carries on and other chats keep theirs. A chat that is working (a turn, or a subagent still running) restarts once that work is done, so nothing is cut off. applied: verified (the new session opened on it), after-turn (it moves when its work is done), next-open (a closed chat takes it when opened), pending (restart still running), unverified. A code says it was refused or failed: not-applied or reload-failed (the chat kept its account), or what chat_move_check lists.",
     input: z.object({ agentId, account }),
+    fixed: { afterTurn: true },
     fields: ["code", "error", "from", "to", "applied", "interrupted"],
     risk: "disruptive",
     confirmText:
-      "Move the chat {target.title} in {target.project} from {target.current} to {target.to} (chat is {target.turn}). It restarts on the new account and a running turn is cut off; a closed chat takes the account when it next opens.",
+      "Move the chat {target.title} in {target.project} from {target.current} to {target.to} (chat is {target.turn}). It restarts on the new account, a working chat once its work is done; a closed chat takes the account when it next opens.",
     outcome: { error: ["code", "error"] },
     target: {
       read: "chat_move_check",
@@ -289,13 +290,12 @@ export const OPERATIONS: AccountsOperation[] = [
     contract: switchAllRpc,
     title: "Move all chats to an account",
     description:
-      "Move every chat of the account's provider, in every workspace, onto this account and make it the default for new chats. Idle chats restart on it now, closed ones when they next open, and chats in the middle of a turn are left alone (skipped). failed counts chats whose restart failed and kept their account; error is the first such failure. A code says it was refused before anything changed.",
+      "Move every chat of the account's provider onto this account and make it the default. Chats on another login restart on it now (restarted), working ones (a turn, or a subagent still running) once done (deferred), closed ones when next opened; a restart keeps a chat's activity time. failed: restarts that failed, those chats keep their account. skipped: chats whose first turn is not saved yet, moved when next opened. A Codex account only becomes the default (moved 0): its chats cannot move. A code says it was refused before anything changed.",
     input: z.object({ account }),
-    fields: ["code", "moved", "restarted", "failed", "skipped", "error"],
+    fields: ["code", "moved", "restarted", "deferred", "failed", "skipped", "error"],
     risk: "disruptive",
     confirmText:
-      "Move every chat to account {account} and make it the default: idle chats restart on it now, closed ones when they next open, and chats in the middle of a turn are left alone.",
-    // Not `error`: it names a failed restart while the other chats did move.
+      "Move every chat to account {account} and make it the default: running chats restart on it, busy ones right after their turn.",
     outcome: { error: "code" },
   },
 ];

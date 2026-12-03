@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Registry } from "../shared/registry.ts";
 import { AUTO } from "../shared/registry.ts";
-import { SessionRefused, type SessionRequest, sessionEnv, withAskedAccount } from "./hook.ts";
+import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SessionRefused, type SessionRequest, directoryExists, sessionEnv, withAskedAccount } from "./hook.ts";
 
 /** A default directory none of the test accounts live in, so a credential value is the account's
  *  path rather than the empty string that selects the default item. */
@@ -55,9 +58,16 @@ test("a bound account points the session at its credential directory, keeping it
   assert.deepEqual(env, { PATH: "/bin", CLAUDE_SECURESTORAGE_CONFIG_DIR: "/w/acme/.claude-data" });
 });
 
-test("a bound account whose directory is gone leaves the session alone", async () => {
-  const env = await sessionEnv(request(), deps({ directoryExists: async () => false }));
-  assert.equal(env, undefined);
+test("a bound account whose directory is gone is passed over like no binding, never its folder's login", async () => {
+  const fake = defaulted({ agents: { ag1: "work" } });
+  const env = await sessionEnv(request({ reason: "resume" }), { ...fake.deps, directoryExists: async (path) => path !== work.home });
+  assert.equal(env?.CLAUDE_SECURESTORAGE_CONFIG_DIR, "/Users/me/.claude-team", "the default takes it");
+  assert.equal(fake.stored().agents.ag1, "keyed");
+  assert.match(fake.lines.join("\n"), /bound to work, whose folder is gone/);
+  const gone = { directoryExists: async () => false };
+  assert.equal(await sessionEnv(request({ reason: "resume" }), deps(gone)), undefined, "an existing chat with nothing to give it opens as Paseo built it");
+  const fresh = deps({ ...gone, refusalText: (code) => code, log: () => {} });
+  assert.equal((await refusal(sessionEnv(request({ reason: "create" }), fresh))).code, "not-set", "a new one is refused");
 });
 
 // The default account: set in the settings or by "Move all chats here"; new chats open on it.
@@ -86,8 +96,7 @@ function defaulted(
     },
     directoryExists: async () => options.exists ?? true,
     defaultDir: () => DEFAULT_DIR,
-    ownLogin: async () => options.own ?? { dir: "/w/acme/.claude-data", loggedIn: true },
-    refusalText: (code, values) => `${code}|${values.label ?? ""}|${values.dir ?? ""}`,
+    refusalText: (code, values) => `${code}|${values.label ?? ""}`,
     log: (line) => lines.push(line),
   } as Deps;
   return { deps: d, stored: () => stored, lines };
@@ -114,21 +123,29 @@ test("a new chat with no binding opens on the default account and is bound to it
 });
 
 test("the default wins over a logged-in project directory for a new chat", async () => {
-  const fake = defaulted({ own: { dir: "/w/acme/.claude-data", loggedIn: true } });
+  const fake = defaulted();
   assert.equal((await sessionEnv(created(), fake.deps))?.CLAUDE_SECURESTORAGE_CONFIG_DIR, "/Users/me/.claude-team");
 });
 
-test("an existing chat with no binding is not moved onto a default chosen later", async () => {
+test("an existing chat with no binding opens on the default and is bound to it, like a new one", async () => {
   for (const reason of ["resume", "refresh", "import"] as const) {
     const fake = defaulted();
-    assert.equal(await sessionEnv(request({ agentId: "old", reason }), fake.deps), undefined, reason);
-    assert.equal("old" in fake.stored().agents, false, reason);
+    const env = await sessionEnv(request({ agentId: "old", reason, purpose: "interactive" }), fake.deps);
+    assert.equal(env?.CLAUDE_SECURESTORAGE_CONFIG_DIR, "/Users/me/.claude-team", reason);
+    assert.equal(fake.stored().agents.old, "keyed", reason);
   }
 });
 
-test("an existing chat whose default is broken still opens: only new chats are refused", async () => {
+test("a read of a chat's history is left alone: nothing is bound and nothing is refused", async () => {
+  const fake = defaulted({ defaults: {} });
+  assert.equal(await sessionEnv(request({ agentId: "old", reason: "resume", purpose: "history" }), fake.deps), undefined);
+  assert.equal("old" in fake.stored().agents, false);
+});
+
+test("an existing chat with no binding whose default is broken is left as Paseo built it, never refused", async () => {
   const fake = defaulted({ exists: false });
   assert.equal(await sessionEnv(request({ agentId: "old", reason: "resume" }), fake.deps), undefined);
+  assert.equal("old" in fake.stored().agents, false);
 });
 
 test("a chat bound by hand keeps its account over the default", async () => {
@@ -152,7 +169,7 @@ test("a default whose directory is gone refuses the new chat and binds nothing",
   const fake = defaulted({ exists: false });
   const refused = await refusal(sessionEnv(created(), fake.deps));
   assert.equal(refused.code, "missing-directory");
-  assert.equal(refused.message, "missing-directory|Team|");
+  assert.equal(refused.message, "missing-directory|Team");
   assert.equal("new" in fake.stored().agents, false);
 });
 
@@ -163,40 +180,22 @@ test("a default naming a removed account refuses the new chat", async () => {
 
 test("a default for another provider is not applied", async () => {
   const fake = defaulted({ defaults: { codex: "keyed" } });
-  assert.equal(await sessionEnv(created(), fake.deps), undefined);
+  assert.equal((await refusal(sessionEnv(created(), fake.deps))).code, "not-set");
   assert.equal("new" in fake.stored().agents, false);
 });
 
-test("no default and a logged-in directory: the new chat opens on its own login", async () => {
+test("no default: a new chat is refused and asked to choose, whatever login its project folder holds", async () => {
   const fake = defaulted({ defaults: {} });
-  assert.equal(await sessionEnv(created(), fake.deps), undefined);
-  assert.equal("new" in fake.stored().agents, false);
-});
-
-test("no default and a logged-out directory: the new chat is refused and asked to choose", async () => {
-  const fake = defaulted({ defaults: {}, own: { dir: "/w/evo/.claude-data", loggedIn: false } });
   const refused = await refusal(sessionEnv(created(), fake.deps));
   assert.equal(refused.code, "not-set");
-  assert.equal(refused.message, "not-set||/w/evo/.claude-data");
+  assert.equal(refused.message, "not-set|");
+  assert.equal("new" in fake.stored().agents, false);
   assert.match(fake.lines.join("\n"), /refused to start new \(not-set\)/);
 });
 
-test("no accounts and a logged-out directory: the refusal says to add one", async () => {
-  const fake = defaulted({ defaults: {}, accounts: [], own: { dir: "/w/evo/.claude-data", loggedIn: false } });
+test("no accounts: the refusal says to add one", async () => {
+  const fake = defaulted({ defaults: {}, accounts: [] });
   assert.equal((await refusal(sessionEnv(created(), fake.deps))).code, "no-accounts");
-});
-
-test("a login state that could not be read does not refuse the chat", async () => {
-  const fake = defaulted({ defaults: {}, own: { dir: "/w/evo/.claude-data", loggedIn: null } });
-  assert.equal(await sessionEnv(created(), fake.deps), undefined);
-  const failing = defaulted({ defaults: {} });
-  const env = await sessionEnv(created(), {
-    ...failing.deps,
-    ownLogin: async () => {
-      throw new Error("the claude command could not be found");
-    },
-  });
-  assert.equal(env, undefined);
 });
 
 test("a provider this plugin does not know is left alone", async () => {
@@ -222,9 +221,11 @@ test("an account for another provider cannot apply to this session", async () =>
   assert.equal(await sessionEnv(request(), deps({ readRegistry: async () => mixed })), undefined);
 });
 
-test("nothing bound leaves the session exactly as Paseo built it", async () => {
+test("nothing bound and no default: an existing chat opens as before, a new one is refused", async () => {
   const bare = registry({ agents: {} });
   assert.equal(await sessionEnv(request(), deps({ readRegistry: async () => bare })), undefined);
+  const quiet = deps({ readRegistry: async () => bare, log: () => {} });
+  assert.equal((await refusal(sessionEnv(request({ reason: "create" }), quiet))).code, "not-set");
 });
 
 test("a failure anywhere is a no-op, not a session that will not start", async () => {
@@ -302,13 +303,12 @@ function starting(
     },
     directoryExists: async (path) => options.exists?.(path) ?? true,
     defaultDir: () => DEFAULT_DIR,
-    ownLogin: async () => ({ dir: "/w/acme/.claude-data", loggedIn: true }),
     autoPick: async (provider) => {
       picks.push(provider);
       const id = options.pick === undefined ? "home" : options.pick;
       return id === null ? null : (stored.accounts.find((account) => account.id === id) ?? null);
     },
-    refusalText: (code, values) => `${code}|${values.label ?? ""}|${values.dir ?? ""}`,
+    refusalText: (code, values) => `${code}|${values.label ?? ""}`,
     log: () => {},
   } as Deps;
   return { deps: d, stored: () => stored, picks };
@@ -372,9 +372,9 @@ test("a chat with no workspace is picked but pins nothing", async () => {
   assert.equal(fake.stored().workspaces, undefined);
 });
 
-test("an automatic default with nothing to pick falls back to the chat's own folder", async () => {
+test("an automatic default with nothing to pick refuses the chat rather than run it on its own folder", async () => {
   const fake = starting({ defaults: { claude: "@auto" }, pick: null });
-  assert.equal(await sessionEnv(created(), fake.deps), undefined);
+  assert.equal((await refusal(sessionEnv(created(), fake.deps))).code, "auto-none");
   assert.equal("new" in fake.stored().agents, false);
 });
 
@@ -420,10 +420,9 @@ test("a workspace account that is logged out is passed over", async () => {
   assert.equal(credentialOf(await sessionEnv(created(), deps)), "/Users/me/.claude-team");
 });
 
-test("an automatic default with nothing to pick and no own login says so, not that no default is set", async () => {
+test("an automatic default with nothing to pick says so, not that no default is set", async () => {
   const fake = starting({ defaults: { claude: "@auto" }, pick: null });
-  const deps = { ...fake.deps, ownLogin: async () => ({ dir: "/w/acme/.claude-data", loggedIn: false }) };
-  assert.equal((await refusal(sessionEnv(created(), deps))).code, "auto-none");
+  assert.equal((await refusal(sessionEnv(created(), fake.deps))).code, "auto-none");
 });
 
 test("two chats picked at once in one workspace land on one account", async () => {
@@ -487,13 +486,13 @@ test("an account the environment names but cannot be used refuses the chat", asy
   assert.equal(missing.code, "asked-missing-directory");
 });
 
-test("an existing chat is not moved by its environment, its workspace or an automatic default", async () => {
-  const fake = starting({ defaults: { claude: "@auto" }, workspaces: { wks_1: { claude: "keyed" } } });
+test("an existing chat with no binding is placed like a new one: its environment's account first", async () => {
   for (const reason of ["resume", "refresh", "import"] as const) {
+    const fake = starting({ defaults: { claude: "@auto" }, workspaces: { wks_1: { claude: "home" } } });
     const env = await sessionEnv(request({ agentId: "old", reason, env: { PASEO_CLAUDE_ACCOUNT: "keyed" } }), fake.deps);
-    assert.equal(env, undefined, reason);
+    assert.equal(env?.CLAUDE_SECURESTORAGE_CONFIG_DIR, "/Users/me/.claude-team", reason);
+    assert.equal(fake.stored().agents.old, "keyed", reason);
   }
-  assert.deepEqual(fake.picks, []);
 });
 
 test("under Auto, a workspace pinned to a logged-out account gets the pick, and the pin is replaced", async () => {
@@ -602,29 +601,22 @@ test("the environment's account wins over the profile's directory", async () => 
 
 test("a profile's chat is never refused: it may run on something no variable shows", async () => {
   const quiet = { log: () => {} };
-  let loginChecks = 0;
-  const loggedOut = async () => {
-    loginChecks += 1;
-    return { dir: "/Users/me/.claude", loggedIn: false };
-  };
   const create = (env: Record<string, string> = {}) => request({ provider: "claude-work", reason: "create", env });
   const noPin = async () => ({ family: "claude" as const, configDir: null });
 
   const unset = profiled({ accounts: [personal], defaults: {} });
-  assert.equal(await sessionEnv(create(), { ...unset.deps, ...quiet, family: noPin, ownLogin: loggedOut }), undefined);
+  assert.equal(await sessionEnv(create(), { ...unset.deps, ...quiet, family: noPin }), undefined);
 
   const removed = profiled({ accounts: [personal], defaults: { claude: "gone" } });
-  assert.equal(await sessionEnv(create(), { ...removed.deps, ...quiet, family: noPin, ownLogin: loggedOut }), undefined);
+  assert.equal(await sessionEnv(create(), { ...removed.deps, ...quiet, family: noPin }), undefined);
 
   const asked = profiled();
   assert.equal(await sessionEnv(create({ PASEO_CLAUDE_ACCOUNT: "gone" }), { ...asked.deps, ...quiet }), undefined);
 
   const auto = profiled({ accounts: [personal] });
-  const empty = { ...auto.deps, ...quiet, autoPick: async () => null, ownLogin: loggedOut };
+  const empty = { ...auto.deps, ...quiet, autoPick: async () => null };
   assert.equal(await sessionEnv(create({ PASEO_CLAUDE_ACCOUNT: AUTO }), empty), undefined);
 
-  // Its answer could not change anything, and each one runs `claude`.
-  assert.equal(loginChecks, 0);
 });
 
 test("Claude's own chat is still refused rather than started without a login", async () => {
@@ -632,7 +624,6 @@ test("Claude's own chat is still refused rather than started without a login", a
   const refused = sessionEnv(request({ provider: "claude", reason: "create" }), {
     ...d,
     log: () => {},
-    ownLogin: async () => ({ dir: "/Users/me/.claude", loggedIn: false }),
   });
   await assert.rejects(refused, (error: Error) => error.name === "SessionRefused");
 });
@@ -662,4 +653,105 @@ test("a provider whose family cannot be read is left alone", async () => {
   const { deps: d } = profiled();
   const failing = { ...d, family: async () => Promise.reject(new Error("config unreadable")), log: () => {} };
   assert.equal(await sessionEnv(request({ provider: "claude-work", reason: "create" }), failing), undefined);
+});
+
+// An existing chat: placed when it can be, never refused; a Codex one never moves.
+
+test("an existing Codex chat with no binding is left alone, whatever the Codex default", async () => {
+  for (const reason of ["resume", "refresh", "import"] as const) {
+    let stored = registry({ accounts: [work, codexAccount], agents: {}, defaults: { codex: "cdx" } });
+    const d = deps({
+      readRegistry: async () => stored,
+      writeRegistry: async (next: Registry) => {
+        stored = next;
+      },
+    });
+    assert.equal(await sessionEnv(request({ agentId: "old", provider: "codex", reason }), d), undefined, reason);
+    assert.equal("old" in stored.agents, false, reason);
+  }
+});
+
+test("a Codex chat whose account's folder is gone keeps its binding and opens as Paseo built it", async () => {
+  let stored = registry({ accounts: [codexAccount, { ...codexAccount, id: "cdx2", home: "/w/.codex-2" }], agents: { ag1: "cdx" }, defaults: { codex: "cdx2" } });
+  const d = deps({
+    readRegistry: async () => stored,
+    writeRegistry: async (next: Registry) => {
+      stored = next;
+    },
+    directoryExists: async (path) => path !== codexAccount.home,
+  });
+  assert.equal(await sessionEnv(request({ provider: "codex", reason: "resume" }), d), undefined);
+  assert.equal(stored.agents.ag1, "cdx");
+});
+
+test("a new Codex chat is still placed on the Codex default", async () => {
+  let stored = registry({ accounts: [codexAccount], agents: {}, defaults: { codex: "cdx" } });
+  const d = deps({
+    readRegistry: async () => stored,
+    writeRegistry: async (next: Registry) => {
+      stored = next;
+    },
+  });
+  const env = await sessionEnv(request({ agentId: "new", provider: "codex", reason: "create" }), d);
+  assert.equal(env?.CODEX_HOME, "/w/.codex-work");
+  assert.equal(stored.agents.new, "cdx");
+});
+
+test("an existing chat started with an account that is gone since is placed as if it named none", async () => {
+  const fake = defaulted();
+  const env = await sessionEnv(request({ agentId: "old", reason: "resume", env: { PASEO_CLAUDE_ACCOUNT: "removed" } }), fake.deps);
+  assert.equal(env?.CLAUDE_SECURESTORAGE_CONFIG_DIR, "/Users/me/.claude-team");
+  assert.equal(fake.stored().agents.old, "keyed");
+  assert.match(fake.lines.join("\n"), /PASEO_CLAUDE_ACCOUNT=removed, which can no longer be used/);
+  const fresh = defaulted();
+  assert.equal((await refusal(sessionEnv(created({ env: { PASEO_CLAUDE_ACCOUNT: "removed" } }), fresh.deps))).code, "asked-unknown", "a new chat is still refused");
+});
+
+test("a read of the history of a chat whose account's folder is gone changes nothing", async () => {
+  const fake = defaulted({ agents: { ag1: "work" } });
+  const env = await sessionEnv(request({ reason: "resume", purpose: "history" }), { ...fake.deps, directoryExists: async (path) => path !== work.home });
+  assert.equal(env, undefined);
+  assert.equal(fake.stored().agents.ag1, "work");
+});
+
+test("an existing chat of a profile that pins no directory is placed like a Claude chat", async () => {
+  const { deps: d, stored } = profiled();
+  const env = await sessionEnv(request({ provider: "claude-fast", reason: "resume" }), {
+    ...d,
+    family: async () => ({ family: "claude", configDir: null }),
+  });
+  assert.equal(env?.CLAUDE_SECURESTORAGE_CONFIG_DIR, "");
+  assert.equal(stored().agents.ag1, "default");
+});
+
+test("a binding written while the hook was placing the chat is kept", async () => {
+  let stored = registry({ accounts: [work, keyed], agents: {}, defaults: { claude: "keyed" } });
+  const d = deps({
+    readRegistry: async () => stored,
+    writeRegistry: async (next: Registry) => {
+      stored = next;
+    },
+    update: async (change: (current: Registry) => Registry) => {
+      // A switch from the chat's pill lands first.
+      stored = change({ ...stored, agents: { ...stored.agents, old: "work" } });
+      return stored;
+    },
+  });
+  const env = await sessionEnv(request({ agentId: "old", reason: "resume" }), d);
+  assert.equal(stored.agents.old, "work");
+  assert.equal(env?.CLAUDE_SECURESTORAGE_CONFIG_DIR, work.home, "and the session opens on it");
+});
+
+test("only a folder that is not there counts as gone; one that cannot be read does not", async () => {
+  const root = await mkdtemp(join(tmpdir(), "accounts-hook-"));
+  const locked = join(root, "locked");
+  await mkdir(join(locked, "inside"), { recursive: true });
+  await chmod(locked, 0o000);
+  try {
+    assert.equal(await directoryExists(join(root, "missing")), false);
+    assert.equal(await directoryExists(join(locked, "inside")), true);
+  } finally {
+    await chmod(locked, 0o700);
+    await rm(root, { recursive: true, force: true });
+  }
 });

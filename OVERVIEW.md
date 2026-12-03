@@ -3,21 +3,21 @@ Claude Accounts lets you run Paseo chats on more than one Claude subscription an
 ## What you get
 
 - **A pill above every Claude chat** showing which account the chat runs on and the fuller of its two windows, the 5 hours or the week: the time until that window resets and how much of it is used (`3d 62%`: three days to go, 62% used). Pressing it lists every account with its 5-hour and weekly allowance, switches the chat with one more press, and has small round buttons that re-measure one account or all of them. Every account in the list leads with whose it is, Personal or its organisation, with its plan and address underneath. When one address holds two accounts, such as your own plan and a company seat, the pill names the chat's account after the figure too (`2h 70% · Personal`, `3d 62% · Acme`).
-- **An Accounts screen** in the sidebar listing every login found on the machine, grouped by subscription, with usage bars, a login button for accounts that are signed out, and a button to add a new account. It opens at once on the last data it was given, saved by the daemon, and updates in place while it measures.
+- **An Accounts screen** in the sidebar listing every account, grouped by subscription, with usage bars, a login button for accounts that are signed out, and a button to add a new account. It opens at once on the last data it was given, saved by the daemon, and updates in place while it measures.
 - **A forecast** on that screen over the accounts you tick: their combined reserve over time with every reset at its exact moment, the idle time to expect, and hints both ways: when and by how much to slow down, and which account to use first when its week would be lost at its reset. Reserve is a share of their combined capacity; the provider reports percentages, so nothing is shown as tokens. Assumptions, missing history and accuracy are stated on the screen.
 - **The right account from the start.** New chats open on the account you choose, so they need no switch later: a default account, or **Auto**, which picks by the 5-hour and weekly allowance left (the account whose week resets soonest, while it has room). The **Users** button in the workspace header and the **Default** chip on an account's card set that default; the pill above a chat switches that one chat. On the new-workspace screen **+** → **Claude account** picks the first chat's account. With **One account per task** on (Settings), every chat of a workspace stays on Auto's first pick. Scripts can set `PASEO_CLAUDE_ACCOUNT`.
 - **Ask from ChatGPT** (with Paseo God Mode): which account any chat really runs on, with its 5-hour and weekly allowance and how old the numbers are, and a move of one chat that is checked and confirmed first.
-- **Move all chats here**, on any account in that screen, moves every chat in every workspace onto it. Idle chats restart on it, closed ones switch when they next open, and chats in the middle of a turn are left alone.
+- **Move all chats here**, on any account in that screen, moves every chat in every workspace onto it. Running chats restart on it at once, busy ones right after their turn, closed ones when they next open; no turn is cut off.
 
 ## How switching works
 
-Each account is a config directory with its own Claude login — the same login its usage is read from. When you switch a chat, the plugin restarts that session and points it at the account's directory through `CLAUDE_SECURESTORAGE_CONFIG_DIR`, so Claude Code reads that account's login from the Keychain while the session keeps its own config directory — transcript, settings and MCP servers stay where they are. One login per account, nothing to set up a second time. A switch applies to that one chat only. Switching while a turn is running interrupts the turn; the pill asks for a second press first.
+Each account is a config directory with its own Claude login — the same login its usage is read from. When you switch a chat, the plugin restarts that session and points it at the account's directory through `CLAUDE_SECURESTORAGE_CONFIG_DIR`, so Claude Code reads that account's login from the Keychain while the session keeps its own config directory — transcript, settings and MCP servers stay where they are. One login per account, nothing to set up a second time. A switch applies to that one chat only. A chat that is working moves once its work is done (its turn, and any subagent still running), so nothing is cut off; pressing the same account again switches at once.
 
 ## Setup
 
 - macOS. Logins and usage are read from the login Keychain.
 - Claude Code installed and logged in at least once.
-- Accounts are config directories: `~/.claude`, any `~/.claude-*` directory you use with `CLAUDE_CONFIG_DIR`, and per-project `.claude-data` directories. "Add account" creates a new one and opens `claude auth login` for it.
+- Each Claude account is a config directory the plugin keeps under `~/.paseo-claude-accounts/logins/`; "Add account" creates one and opens `claude auth login` for it.
 - Usage is read from Claude Code's Keychain item for each account. Until macOS allows that, background reads give up after three seconds and the account shows "Show usage". Press it once and choose "Always Allow" in the macOS dialog.
 
 ## What it reads and stores
@@ -33,5 +33,5 @@ Each account is a config directory with its own Claude login — the same login 
 
 - A switched chat shares the account's rotating login, refreshed in place, so chats never fight over a copied token — but logging an account out, or renaming its folder, logs out every chat on it until it logs in again.
 - If `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or a cloud provider variable is set in Paseo's environment, Claude Code uses it instead of the account login. The plugin warns when it can see one.
-- Codex accounts (`~/.codex*`) can be switched too, by pointing the chat at another `CODEX_HOME`. Codex has no readable usage meter.
+- Codex accounts (`~/.codex*`) can be chosen for new chats, which run with their `CODEX_HOME`; an existing Codex chat keeps its account, since its conversation lives in that folder. Codex has no readable usage meter.
 - Upgrading from 0.1.x removes the old per-account switching keys from the Keychain automatically; each account now runs on its directory's own login.

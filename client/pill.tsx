@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { fetchUsage, refreshAccountRpc } from "../shared/accounts.ts";
 import { loginName, loginOwner } from "../shared/identity.ts";
+import { accountLabel } from "../shared/naming.ts";
 import { type Strings, t } from "../shared/i18n.ts";
 import { detectAppLocale, usePreferences, useStrings } from "./locale.ts";
 import { nearlyFull } from "../shared/auto.ts";
@@ -23,7 +24,7 @@ import { Banner, Button, EmptyState, RefreshDot, Skeleton, meterTone } from "./u
 
 /** A row is named by its login, whose it is first, not by the config directory holding it. */
 export function loginTitle(account: PillAccount, strings: Strings): string {
-  return loginName(account, strings.personalAccount, account.label !== "" ? account.label : strings.notLoggedIn);
+  return loginName(account, strings.personalAccount, accountLabel(account.label, strings));
 }
 
 function messageFor(code: SwitchCode, strings: Strings): string {
@@ -215,29 +216,47 @@ export function AccountPopover(props: PluginButtonContentProps) {
   }
 
 
-  // A press while the agent is working arms the row; a second press switches. Rows stay
-  // pressable through a turn because noticing a limit happens while the agent is working.
+  // A press while the agent is working moves the chat once that work is done, and arms the row: a
+  // second press switches now, cutting the turn off. Rows stay pressable through a turn because
+  // noticing a limit happens while the agent is working.
   const [armed, setArmed] = useState<string | null>(null);
   useEffect(() => {
     if (!busy) setArmed(null);
   }, [busy]);
 
-  function pressRow(account: PillAccount) {
-    if (busy && armed !== account.switchTo) {
-      setArmed(account.switchTo);
-      return;
-    }
-    setArmed(null);
-    // Close at once and let the switch finish in the background; the pill catches up when
-    // the session has restarted on the new account.
+  function startSwitch(account: PillAccount, afterTurn: boolean) {
     failedSwitches.delete(agentId);
-    close();
-    void doSwitch({ agentId, account: account.switchTo })
+    return doSwitch({ agentId, account: account.switchTo, afterTurn })
       .then((result) => {
         if (result.code !== "") failedSwitches.set(agentId, result);
+        return result;
       })
-      .catch((reason: unknown) => failedSwitches.set(agentId, { code: "reload-failed", error: rawErrorText(reason) }))
+      .catch((reason: unknown) => {
+        failedSwitches.set(agentId, { code: "reload-failed", error: rawErrorText(reason) });
+        return null;
+      })
       .finally(() => void queries.invalidateQueries({ queryKey: ["accounts", "pill"] }));
+  }
+
+  function pressRow(account: PillAccount) {
+    if (armed === account.switchTo) {
+      setArmed(null);
+      close();
+      void startSwitch(account, false);
+      return;
+    }
+    if (busy) {
+      // Answered at once: nothing restarts until the work is done.
+      setArmed(account.switchTo);
+      void startSwitch(account, true).then((result) => {
+        if (result === null || result.code !== "") setArmed(null);
+      });
+      return;
+    }
+    // Close at once and let the switch finish in the background; the pill catches up when the
+    // session has restarted on the new account. A subagent still running holds it back too.
+    close();
+    void startSwitch(account, true);
   }
 
   const notice = switchNotice(failedSwitches.get(agentId) ?? null, strings);
@@ -379,7 +398,15 @@ export function AccountPopover(props: PluginButtonContentProps) {
                       </View>
                     )}
                     </View>
-                    {armed === account.switchTo && <Banner theme={theme} tone="warn" text={strings.switchBusy} />}
+                    {armed === account.switchTo ? (
+                      <Banner theme={theme} tone="info" text={strings.switchBusy} />
+                    ) : (
+                      data.pendingId !== "" &&
+                      !account.current &&
+                      account.accountIds.includes(data.pendingId) && (
+                        <Text style={{ ...typeScale.meta, color: theme.colors.foregroundMuted }}>{strings.pillPending}</Text>
+                      )
+                    )}
                   </View>
                 );
               })}

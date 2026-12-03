@@ -35,6 +35,8 @@ function row(key: string, over: Partial<AccountView> = {}): AccountView {
     usageAt: 100,
     heldUntil: null,
     rateLimitTier: "",
+    loginEndsAt: null,
+    lastLogin: null,
     ...over,
   };
 }

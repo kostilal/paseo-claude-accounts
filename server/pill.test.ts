@@ -53,6 +53,16 @@ test("the account the session is on is the current one", async () => {
   assert.equal(state.accounts.find((row) => row.accountIds.includes("home"))?.current, false);
 });
 
+test("a chat whose process still runs on another login shows that login, not its binding", async () => {
+  const state = await pillStateFor(input, deps({ running: async () => home.home }));
+  assert.equal(state.currentId, "home");
+  assert.equal(state.pendingId, "work", "the binding is where it goes next");
+  assert.equal(state.accounts.find((row) => row.accountIds.includes("work"))?.current, false);
+  const closed = await pillStateFor(input, deps({ running: async () => null }));
+  assert.equal(closed.currentId, "work", "with no process the binding stands");
+  assert.equal(closed.pendingId, "");
+});
+
 test("the tightest of the two windows is what the pill reports", async () => {
   const state = await pillStateFor(input, deps());
   assert.equal(state.tightest, 0.62);

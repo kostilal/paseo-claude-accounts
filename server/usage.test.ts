@@ -346,10 +346,10 @@ test("a reading is stamped with when it was measured", async () => {
   });
   assert.equal(usage.info(DIR), null, "nothing measured, nothing to say");
   await usage.measure(DIR, HOME, true);
-  assert.deepEqual(usage.info(DIR), { measuredAt: 5_000, heldUntil: null });
+  assert.deepEqual(usage.info(DIR), { measuredAt: 5_000, heldUntil: null, loginEndsAt: null });
   clock = 9_000;
   await usage.measure(DIR, HOME, true);
-  assert.deepEqual(usage.info(DIR), { measuredAt: 9_000, heldUntil: null });
+  assert.deepEqual(usage.info(DIR), { measuredAt: 9_000, heldUntil: null, loginEndsAt: null });
 });
 
 test("numbers kept through a 429 keep their own age and say until when they are held", async () => {
@@ -369,7 +369,7 @@ test("numbers kept through a 429 keep their own age and say until when they are 
   clock = 11 * 60 * 1000;
   await usage.measure(DIR, HOME, false);
   // The numbers are still the first reading's; only the hold is new.
-  assert.deepEqual(usage.info(DIR), { measuredAt: 0, heldUntil: 11 * 60 * 1000 + 1500 * 1000 });
+  assert.deepEqual(usage.info(DIR), { measuredAt: 0, heldUntil: 11 * 60 * 1000 + 1500 * 1000, loginEndsAt: null });
 });
 
 test("an answer that is not a reading is stamped with the attempt and holds nothing", async () => {
@@ -381,7 +381,7 @@ test("an answer that is not a reading is stamped with the attempt and holds noth
     now: () => clock,
   });
   assert.equal((await usage.measure(DIR, HOME, false)).state, "expired");
-  assert.deepEqual(usage.info(DIR), { measuredAt: 7_000, heldUntil: null });
+  assert.deepEqual(usage.info(DIR), { measuredAt: 7_000, heldUntil: null, loginEndsAt: null });
 });
 
 // --- the auto-refresh interval -----------------------------------------------------------
@@ -739,7 +739,7 @@ test("a 429's wait and the numbers it kept survive a restart, and nothing is ask
   const after = run.start();
   assert.equal(after.cached(DIR)?.state, "ok");
   assert.equal(after.cached(DIR)?.sevenDay?.utilization, 62);
-  assert.deepEqual(after.info(DIR), { measuredAt: 0, heldUntil: 11 * 60_000 + 3_600_000 });
+  assert.deepEqual(after.info(DIR), { measuredAt: 0, heldUntil: 11 * 60_000 + 3_600_000, loginEndsAt: null });
   assert.equal(after.stale(DIR), false);
   assert.equal(after.stale(DIR, true), false);
   assert.equal(run.asked, 2);
@@ -827,4 +827,22 @@ test("a 429 that names no wait, on a token of unknown life, says so in the log",
   await usage.measure(DIR, HOME, true);
   assert.match(lines[0]!, /retry-after none/);
   assert.match(lines[0]!, /token expiry unknown/);
+});
+
+test("a reading carries when its login ends, and keeps it through a failed request", async () => {
+  let fail = false;
+  const usage = createUsage({
+    readCredential: async () => ({ token: "token", expiresAt: null, loginEndsAt: 9_000_000 }),
+    request: async () => {
+      if (fail) throw new Error("fetch failed");
+      return body(200, { seven_day: { utilization: 4, resets_at: "2026-09-15T00:00:00Z" } });
+    },
+    version: async () => "2.1.334",
+    now: () => 1_000,
+  });
+  await usage.measure(DIR, HOME, true);
+  assert.equal(usage.info(DIR)?.loginEndsAt, 9_000_000);
+  fail = true;
+  await usage.measure(DIR, HOME, true);
+  assert.equal(usage.info(DIR)?.loginEndsAt, 9_000_000);
 });

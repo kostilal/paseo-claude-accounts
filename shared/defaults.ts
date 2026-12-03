@@ -16,12 +16,11 @@ export type DefaultProblem = z.output<typeof defaultProblem>;
 /** Why a new chat was not started at all, so it never reaches Claude Code without a login. */
 export type RefusalCode =
   | Exclude<DefaultProblem, "">
-  /** No default is set and the chat's own directory is not logged in. */
+  /** No account was chosen for the chat and no default is set. */
   | "not-set"
   /** As `not-set`, and no account could be chosen as a default either. */
   | "no-accounts"
-  /** The default is Auto, no account could be picked, and the chat's own directory is not
-   *  logged in either. */
+  /** The default is Auto and no account could be picked. */
   | "auto-none"
   /** `PASEO_CLAUDE_ACCOUNT` names an account that is not in the list (or is another provider's). */
   | "asked-unknown"
@@ -66,7 +65,7 @@ export const setDefaultRpc = defineRpc({
 
 /** The sentence a refused chat, or the settings banner, shows. `{label}` and `{dir}` are
  *  the account's label and the chat's own config directory. */
-export function refusalText(strings: Strings, code: RefusalCode, values: { label?: string; dir?: string } = {}): string {
+export function refusalText(strings: Strings, code: RefusalCode, values: { label?: string } = {}): string {
   const template = {
     "unknown-account": strings.refuseDefaultGone,
     "missing-directory": strings.refuseDefaultMissingDir,
@@ -76,5 +75,5 @@ export function refusalText(strings: Strings, code: RefusalCode, values: { label
     "asked-unknown": strings.refuseAskedUnknown,
     "asked-missing-directory": strings.refuseAskedMissingDir,
   }[code];
-  return template.replace("{label}", values.label ?? "").replace("{dir}", values.dir ?? "");
+  return template.replace("{label}", values.label ?? "");
 }

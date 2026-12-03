@@ -5,6 +5,7 @@ import { Text, View } from "react-native";
 import { type DefaultProblem, defaultProblem, getDefaultRpc, refusalText, setDefaultRpc } from "../shared/defaults.ts";
 import { type Strings, t } from "../shared/i18n.ts";
 import { detectAppLocale } from "./locale.ts";
+import { accountLabel } from "../shared/naming.ts";
 import { AUTO } from "../shared/registry.ts";
 import { type Preferences, defaultPreferences, preferences } from "../shared/settings.ts";
 import { setPillsVisible } from "./pill.tsx";
@@ -54,11 +55,11 @@ export function AccountsSettings({ theme }: PluginSurfaceProps) {
 
   const chosen = current?.account ?? NONE;
   const options = current?.options ?? [];
-  const labelOf = (id: string) => options.find((option) => option.id === id)?.label ?? id;
+  const labelOf = (id: string) => accountLabel(options.find((option) => option.id === id)?.label ?? id, strings);
   const defaultChoices = [
     { label: strings.defaultSettingNone, value: NONE },
     { label: strings.defaultSettingAuto, value: AUTO },
-    ...options.map((option) => ({ label: option.label, value: option.id })),
+    ...options.map((option) => ({ label: accountLabel(option.label, strings), value: option.id })),
     // A default that is no longer offered (the account was removed) still shows as what is set.
     ...(chosen !== NONE && chosen !== AUTO && !options.some((option) => option.id === chosen)
       ? [{ label: current?.label || chosen, value: chosen }]

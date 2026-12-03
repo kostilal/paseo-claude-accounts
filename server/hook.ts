@@ -22,8 +22,9 @@ export type SessionRequest = Pick<
   PluginSessionOpenRequest,
   "agentId" | "workspaceId" | "provider" | "cwd" | "env"
 > &
-  // Optional so a caller that predates it (and every older test) reads as an existing chat.
-  Partial<Pick<PluginSessionOpenRequest, "reason">>;
+  // Optional so a caller that predates them (and every older test) reads as an existing chat
+  // opened to work in.
+  Partial<Pick<PluginSessionOpenRequest, "reason" | "purpose">>;
 
 export interface HookDeps {
   readRegistry(): Promise<Registry>;
@@ -35,10 +36,6 @@ export interface HookDeps {
   /** The provider's default config directory, reached with an empty credential variable
    *  (see `envFor`). */
   defaultDir(): string;
-  /** Whether the config directory a new chat would run in on its own is logged in, and which
-   *  directory that is. Absent, or `loggedIn: null` when it could not be told: the chat is
-   *  not refused. */
-  ownLogin?(request: SessionRequest): Promise<{ dir: string; loggedIn: boolean | null }>;
   /** The account an automatic pick chooses for a new chat of `provider` now (see
    *  shared/auto.ts), or null when there is none. Absent: an automatic default is treated as
    *  no default. */
@@ -56,7 +53,7 @@ export interface HookDeps {
    *  `providerFamilies`), or null. Absent: such chats are left alone. */
   family?(provider: string): Promise<ProviderFamily | null>;
   /** The message a refused chat shows. */
-  refusalText?(code: RefusalCode, values: { label?: string; dir?: string }): string;
+  refusalText?(code: RefusalCode, values: { label?: string }): string;
   log?(line: string): void;
 }
 
@@ -83,8 +80,9 @@ export function withAskedAccount<
   return { ...request, agent: { ...agent, env: { ...agent.env, [ACCOUNT_VAR]: asked } } };
 }
 
-/** Thrown to stop a new chat before Claude Code starts without a login. Paseo fails the chat's
- *  creation with this message, so the person sees what to choose instead of an auth error. */
+/** Thrown to stop a new chat before Claude Code starts on a login that is not an account of the
+ *  plugin. Paseo fails the chat's creation with this message, so the person sees what to choose
+ *  instead. Never thrown for an existing chat. */
 export class SessionRefused extends Error {
   readonly code: RefusalCode;
   constructor(code: RefusalCode, message: string) {
@@ -94,11 +92,14 @@ export class SessionRefused extends Error {
   }
 }
 
+/** Whether a directory is there. Only a path that is not there (or is not a directory) says no:
+ *  a folder that cannot be read right now is not taken for gone, or its chats would be moved. */
 export async function directoryExists(path: string): Promise<boolean> {
   try {
     return (await stat(path)).isDirectory();
-  } catch {
-    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code !== "ENOENT" && code !== "ENOTDIR";
   }
 }
 
@@ -106,18 +107,18 @@ export async function directoryExists(path: string): Promise<boolean> {
  *  Runs on every session open regardless of `reason`: a switch is a reload, and it must open
  *  on whatever account is bound now.
  *
- *  A chat with no binding is only touched when it is new (`reason: "create"`): it opens on
- *  the account its environment asks for, its workspace's, or the provider's default (an
- *  automatic pick included), and is bound to it, so the pill names it. An existing chat
- *  that was never bound keeps opening the way it always has; a default chosen later does
- *  not move it.
+ *  A Claude chat runs on an account of the plugin: the one bound to it, else the account its
+ *  environment asks for, its workspace's, or the provider's default (an automatic pick
+ *  included), and it is bound to it, so the pill names it. That holds for an existing chat that
+ *  was never bound too, and for one whose bound account's folder is gone. Only a new chat is
+ *  refused (`SessionRefused`) when none of these can be used, rather than started on whatever
+ *  login its project's config folder holds; an existing one then opens as Paseo built it, so it
+ *  can at least be read. A read of a chat's history binds nothing.
  *
- *  A new chat is refused (`SessionRefused`) rather than started without a login: when the
- *  default is set but cannot be used (removed, no switching key, key rejected, directory
- *  gone), and when no default is set and the chat's own directory is known to be logged
- *  out. Only a chat of ours: a profile may run on anything, whatever its env says, so its chat is
- *  left to open its own way. Anything else that cannot apply is a no-op: a session on the wrong account is a
- *  nuisance, one that cannot start is worse. */
+ *  A Codex chat keeps its conversation in its account's folder, so an existing one never moves:
+ *  only a new Codex chat is placed. A profile may run on anything, whatever its env says, so
+ *  its chat is never refused. Anything else that cannot apply is a no-op: a session on the wrong
+ *  account is a nuisance, one that cannot start is worse. */
 export async function sessionEnv(
   request: SessionRequest,
   deps: HookDeps,
@@ -130,10 +131,22 @@ export async function sessionEnv(
     if (resolved === null) return undefined;
     const provider = resolved.family;
     const registry = await deps.readRegistry();
+    const isNew = request.reason === "create";
+    // One variable holds both the login and the conversation (Codex): moving an existing chat
+    // would leave its conversation behind.
+    const keepsHistory = isProviderId(provider) && PROVIDERS[provider].credVar === PROVIDERS[provider].configVar;
     const bound = resolveAccount(registry, { agentId: request.agentId });
-    if (bound !== null) return await accountEnv(bound, provider, request, deps);
-    if (request.reason !== "create") return undefined;
-    if (resolved.configDir !== null) return await profileChatEnv(registry, provider, resolved.configDir, request, deps);
+    if (bound !== null) {
+      const env = await accountEnv(bound, provider, request, deps);
+      // A bound account whose folder is gone is passed over like no binding at all.
+      if (env !== undefined || keepsHistory) return env;
+    }
+    if (keepsHistory && !isNew) return undefined;
+    if (resolved.configDir !== null) {
+      return isNew ? await profileChatEnv(registry, provider, resolved.configDir, request, deps) : undefined;
+    }
+    if (!isNew && request.purpose === "history") return undefined;
+    if (bound !== null) log(`accounts: ${request.agentId} is bound to ${bound.id}, whose folder is gone; placing it again`);
     return await newChatEnv(registry, provider, request, deps);
   } catch (error) {
     if (error instanceof SessionRefused) {
@@ -168,14 +181,16 @@ async function profileChatEnv(
   if (own === null) return undefined;
   const env = await accountEnv(own, provider, request, deps);
   if (env === undefined) return undefined;
-  await bindNewChat(own, provider, request, deps, "plain");
+  await bindNewChat(own, provider, request, deps, { mode: "plain", seen: registry.agents[request.agentId] });
   return env;
 }
 
-/** A new, unbound chat, in this order: the account its environment asks for, the workspace's
- *  account, the provider's default (an account, or an automatic pick), or Paseo's own
- *  environment. An account the environment or the default names but cannot be used refuses the
- *  chat; a workspace account that cannot is passed over. */
+/** An unbound chat, in this order: the account its environment asks for, the workspace's
+ *  account, the provider's default (an account, or an automatic pick). An account the
+ *  environment or the default names but cannot be used, or no account at all, refuses a new
+ *  Claude chat; an existing one is left as Paseo built it (its environment is the one it was
+ *  created with, so an account it names may have been removed since). A workspace account that
+ *  cannot be used is passed over. */
 async function newChatEnv(
   registry: Registry,
   provider: string,
@@ -192,18 +207,31 @@ async function newChatEnv(
     if (deps.update !== undefined) await deps.update(clear);
     else await deps.writeRegistry(clear(await deps.readRegistry()));
   }
-  const refuse = (code: RefusalCode, values: { label?: string; dir?: string }) =>
+  const isNew = request.reason === "create";
+  const refuse = (code: RefusalCode, values: { label?: string }) =>
     new SessionRefused(code, deps.refusalText?.(code, values) ?? `no account for this chat (${code})`);
   const log = deps.log ?? ((line: string) => console.error(line));
+  /** What the hook saw bound when it started: a binding written meanwhile (a switch) wins. */
+  const seen = registry.agents[request.agentId];
+  const bind = (account: Account, mode: BindMode, stale: string | null = null) =>
+    bindNewChat(account, provider, request, deps, { mode, stale, seen });
+  /** Binds the chat and answers the environment of the account it landed on. */
+  const place = async (account: Account, env: Record<string, string>, mode: BindMode) => {
+    const landed = await bind(account, mode);
+    return landed.id === account.id ? env : ((await accountEnv(landed, provider, request, deps)) ?? env);
+  };
 
-  const asked = provider === "claude" ? (request.env[ACCOUNT_VAR]?.trim() ?? "") : "";
+  let asked = provider === "claude" ? (request.env[ACCOUNT_VAR]?.trim() ?? "") : "";
   if (asked !== "" && asked !== AUTO) {
     const account = accountById(registry, asked);
-    if (account === null || account.provider !== provider) throw refuse("asked-unknown", { label: asked });
-    const env = await accountEnv(account, provider, request, deps);
-    if (env === undefined) throw refuse("asked-missing-directory", { label: account.label });
-    await bindNewChat(account, provider, request, deps, "explicit");
-    return env;
+    const env = account === null || account.provider !== provider ? undefined : await accountEnv(account, provider, request, deps);
+    if (account !== null && env !== undefined) return await place(account, env, "explicit");
+    if (isNew) {
+      if (account === null || account.provider !== provider) throw refuse("asked-unknown", { label: asked });
+      throw refuse("asked-missing-directory", { label: account.label });
+    }
+    log(`accounts: ${request.agentId} was started with ${ACCOUNT_VAR}=${asked}, which can no longer be used; placing it as if it had none`);
+    asked = "";
   }
 
   // `AUTO` asks for no account in particular, so a workspace that has one keeps it.
@@ -213,44 +241,41 @@ async function newChatEnv(
     const shared = workspaceAccount(registry, request.workspaceId, provider);
     if (shared !== null) stale = shared.id;
     const env = shared === null ? undefined : await usableEnv(shared, provider, request, deps);
-    if (shared !== null && env !== undefined) {
-      await bindNewChat(shared, provider, request, deps, "plain");
-      return env;
-    }
+    if (shared !== null && env !== undefined) return await place(shared, env, "plain");
   }
 
   const checked = asked === AUTO ? ({ state: "auto" } as const) : await checkDefault(registry, provider, { directoryExists: deps.directoryExists });
-  if (checked.state === "broken") throw refuse(checked.problem, { label: checked.label });
+  if (checked.state === "broken") {
+    if (isNew) throw refuse(checked.problem, { label: checked.label });
+    return undefined;
+  }
   if (checked.state === "ok") {
     const env = { ...request.env, ...envFor(checked.account, deps.defaultDir()) };
-    await bindNewChat(checked.account, provider, request, deps, "plain");
-    return env;
+    return await place(checked.account, env, "plain");
   }
   if (checked.state === "auto") {
     const picked = (await deps.autoPick?.(provider)) ?? null;
     const env = picked === null ? undefined : await accountEnv(picked, provider, request, deps);
     if (picked !== null && env !== undefined) {
-      const landed = await bindNewChat(picked, provider, request, deps, "auto", stale);
+      const landed = await bind(picked, "auto", stale);
       const landedEnv = landed.id === picked.id ? env : await accountEnv(landed, provider, request, deps);
       if (landedEnv !== undefined) {
         log(`accounts: ${request.agentId} opens on ${landed.id} (automatic)`);
         return landedEnv;
       }
       // The workspace was pinned meanwhile to an account that cannot open the chat: keep the pick.
-      await bindNewChat(picked, provider, request, deps, "plain");
+      await bind(picked, "plain");
       log(`accounts: ${request.agentId} opens on ${picked.id} (automatic)`);
       return env;
     }
   }
 
-  // No default, or nothing to pick: the chat runs on its own directory's login, which is fine
-  // when there is one. Not asked for a profile: what it runs on cannot be told, and it is not
-  // refused either way.
-  if (provider !== "claude" || !isProviderId(request.provider) || deps.ownLogin === undefined) return undefined;
-  const own = await deps.ownLogin(request);
-  if (own.loggedIn !== false) return undefined;
-  if (checked.state === "auto") throw refuse("auto-none", { dir: own.dir });
-  throw refuse(defaultOptions(registry, provider).length > 0 ? "not-set" : "no-accounts", { dir: own.dir });
+  // No account chosen anywhere: a new Claude chat is refused and asked to choose one rather than
+  // run on whatever login its project's config folder holds. An existing one, or a profile's,
+  // opens its own way.
+  if (!isNew || provider !== "claude" || !isProviderId(request.provider)) return undefined;
+  if (checked.state === "auto") throw refuse("auto-none", {});
+  throw refuse(defaultOptions(registry, provider).length > 0 ? "not-set" : "no-accounts", {});
 }
 
 /**
@@ -262,18 +287,32 @@ async function newChatEnv(
  * workspace pinned while this one was picking: chats started together stay on one account.
  * `stale` names a workspace account that could not open the chat; it is replaced, not adopted.
  */
+type BindMode = "plain" | "explicit" | "auto";
+
 async function bindNewChat(
   account: Account,
   provider: string,
   request: SessionRequest,
   deps: HookDeps,
-  mode: "plain" | "explicit" | "auto",
-  /** A workspace account already found unusable: treated as no account, and replaced. */
-  stale: string | null = null,
+  options: {
+    mode: BindMode;
+    /** A workspace account already found unusable: treated as no account, and replaced. */
+    stale?: string | null;
+    /** The chat's binding when the hook read the registry. Absent: not guarded. */
+    seen?: string | undefined;
+  },
 ): Promise<Account> {
+  const { mode, stale = null } = options;
   const workspaceId = request.workspaceId;
   let landed = account;
   const change = (registry: Registry): Registry => {
+    // Somebody bound the chat while the hook was placing it (a switch from its pill): theirs wins,
+    // and the session opens on it.
+    if ("seen" in options && registry.agents[request.agentId] !== options.seen) {
+      const theirs = accountById(registry, registry.agents[request.agentId] ?? "");
+      if (theirs !== null) landed = theirs;
+      return registry;
+    }
     const found = workspaceId === null ? null : workspaceAccount(registry, workspaceId, provider);
     const pinned = found !== null && found.id === stale ? null : found;
     landed = mode === "auto" && pinned !== null ? pinned : account;

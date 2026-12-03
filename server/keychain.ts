@@ -25,6 +25,9 @@ export interface Credential {
   token: string;
   /** Claude Code's own `expiresAt`, ms since the epoch, or null when the item has none. */
   expiresAt: number | null;
+  /** When the login itself ends, ms since the epoch, or null when the item does not say.
+   *  Claude Code's refresh never moves this later, so past it only a new sign-in helps. */
+  loginEndsAt?: number | null;
 }
 
 export async function readToken(service: string, timeoutMs: number | null): Promise<string> {
@@ -63,5 +66,7 @@ export async function readCredential(service: string, timeoutMs: number | null):
     throw new Error(NO_TOKEN);
   }
   const expiresAt = typeof oauth.expiresAt === "number" && Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : null;
-  return { token, expiresAt };
+  const ends = oauth.refreshTokenExpiresAt;
+  const loginEndsAt = typeof ends === "number" && Number.isFinite(ends) && ends > 0 ? ends : null;
+  return { token, expiresAt, loginEndsAt };
 }
