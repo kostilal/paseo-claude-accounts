@@ -3,7 +3,7 @@ import type { AccountView, Overview } from "../shared/accounts.ts";
 import { loginKey } from "../shared/identity.ts";
 import type { Identity } from "../shared/parse.ts";
 import { PROVIDERS, providerForHome } from "../shared/providers.ts";
-import { accountById, hiddenHomes, type Registry } from "../shared/registry.ts";
+import { accountById, type Registry } from "../shared/registry.ts";
 import { displayName, isClaudeNotFound } from "./discover.ts";
 import { chooseUsageHome, groupByLogin, type LoginCandidate } from "./groupLogins.ts";
 import { usageForLogin, usageOrder } from "./groupUsage.ts";
@@ -11,6 +11,7 @@ import { type ProfileIdentity, ownLogin } from "./profile.ts";
 import type { ProjectRow } from "./projects.ts";
 import type { UsageInfo } from "./limits.ts";
 import type { UsageResult } from "./usage.ts";
+import { type Seen, sameLogin } from "./logins.ts";
 
 /** Project paths, for per-project `.claude-data` discovery. */
 export interface ProjectsReader {
@@ -35,6 +36,12 @@ export interface OverviewDeps {
   /** Who a Claude directory's own login belongs to, asked of Anthropic; see server/profile.ts.
    *  Absent, or null: the identity discovery reported stands. */
   profile?(home: string, refresh: boolean): Promise<ProfileIdentity | null>;
+  /** Told which login each registered Claude directory holds, for the directories Anthropic
+   *  itself answered for: never from the cache a chat rewrites. */
+  onVerified?(seen: Seen[]): void;
+  /** One directory's identity from discovery's cache, for a registered directory discovery does
+   *  not scan: one a sign-in made under the plugin's own folder, or one added by its path. */
+  identify?(dir: string, refresh: boolean): Promise<Identity>;
   log?(line: string): void;
 }
 
@@ -72,9 +79,17 @@ export function createOverview(deps: OverviewDeps) {
     const byHome = new Map(discovered.map((row) => [row.id, row]));
 
     // One row per login across all registered directories.
+    const verified: Seen[] = [];
     const candidates: LoginCandidate[] = await Promise.all(
       registry.accounts.map(async (account) => {
-        const found = byHome.get(account.home);
+        const found =
+          byHome.get(account.home) ??
+          (identified === null || deps.identify === undefined
+            ? undefined
+            : await deps
+                .identify(account.home, refresh || force)
+                .then((identity) => ({ ...identity }))
+                .catch(() => undefined));
         const discoveredIdentity: Identity =
           found === undefined
             ? notDiscovered
@@ -91,11 +106,20 @@ export function createOverview(deps: OverviewDeps) {
           identity: await ownLogin(
             account,
             discoveredIdentity,
-            profile && ((home) => profile(home, refresh || force)),
+            profile &&
+              (async (home) => {
+                const answer = await profile(home, refresh || force);
+                if (answer !== null) {
+                  const login = { email: answer.email, orgName: answer.orgName, ...(answer.orgId === "" ? {} : { orgId: answer.orgId }) };
+                  verified.push({ accountId: account.id, login });
+                }
+                return answer;
+              }),
           ),
         };
       }),
     );
+    if (verified.length > 0) deps.onVerified?.(verified);
     // No single project or agent in view, so switchTo falls through to the lowest id.
     const groups = groupByLogin(candidates, {
       boundAccountId: null,
@@ -131,19 +155,21 @@ export function createOverview(deps: OverviewDeps) {
         usageError: "",
         usageAt: null,
         heldUntil: null,
+        loginEndsAt: null,
+        // A row no directory is logged in to keeps its account's name, if it is one account.
+        lastLogin: !group.loggedIn && group.accountIds.length === 1 ? (landsOn?.login ?? null) : null,
       };
     });
 
-    // Logged-in directories not yet registered are offered as suggestions, one per
-    // directory (not grouped: adding a directory is separate from switching to it).
-    // Directories the user removed stay hidden, or discovery would bring them straight back.
-    const homes = new Set(registry.accounts.map((account) => account.home));
-    const hidden = hiddenHomes(registry);
-    const suggestions = discovered
-      .filter((row) => row.loggedIn && !homes.has(row.id) && !hidden.has(row.id))
-      .map((row) => ({ ...row, home: row.id, registered: false }));
+    // A row with no login names the login its account remembers only while that login is not
+    // live in another account: one that is needs no second row, nor a place among the excluded.
+    const live = registered.filter((row) => row.loggedIn).map((row) => ({ email: row.email, orgName: row.orgName }));
+    for (const row of registered) {
+      if (row.lastLogin !== null && live.some((login) => sameLogin(login, row.lastLogin!))) row.lastLogin = null;
+    }
 
-    const accounts = [...registered, ...suggestions];
+    // Only the accounts a person added: nothing found on the machine is offered.
+    const accounts = registered;
     // Background reads are bounded (three seconds on a Keychain dialog) and cached, so a
     // poll costs at most one attempt per directory per freshness window. Each login is
     // caught on its own so one failure cannot blank the whole screen.
@@ -185,6 +211,7 @@ export function createOverview(deps: OverviewDeps) {
             usageError: result.error,
             usageAt: info?.measuredAt ?? null,
             heldUntil: info?.heldUntil ?? null,
+            loginEndsAt: info?.loginEndsAt ?? null,
           };
         } catch (error) {
           log(`accounts: no usage for ${account.id}: ${message(error)}`);
@@ -192,20 +219,9 @@ export function createOverview(deps: OverviewDeps) {
         }
       }),
     );
-    // Hidden directories, so the screen can offer them back.
-    const hiddenRows = [...hidden].map((home) => {
-      const found = byHome.get(home);
-      return {
-        home,
-        name: found?.name || home.slice(home.lastIndexOf("/") + 1),
-        loggedIn: found?.loggedIn ?? false,
-        email: found?.email ?? "",
-        orgName: found?.orgName ?? "",
-      };
-    });
     return {
       accounts: withUsage,
-      hidden: hiddenRows,
+      hidden: [],
       error: identified === null ? ("claude-not-found" as const) : ("" as const),
       overridingVar: "",
     };
@@ -252,6 +268,8 @@ export function createUsageRow(deps: UsageRowDeps) {
         usageAt: null,
         heldUntil: null,
         rateLimitTier: "",
+        loginEndsAt: null,
+        lastLogin: null,
       };
     }
     // Both read fresh, since a person asked. Providers without a meter are not measured,
@@ -287,6 +305,8 @@ export function createUsageRow(deps: UsageRowDeps) {
       usageAt: info?.measuredAt ?? null,
       heldUntil: info?.heldUntil ?? null,
       rateLimitTier: "",
+      loginEndsAt: null,
+      lastLogin: null,
     };
   };
 }

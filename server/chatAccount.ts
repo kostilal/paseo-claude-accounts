@@ -130,8 +130,13 @@ export async function resolveChatAccount(chat: ChatFacts, deps: ResolveDeps): Pr
   }
 
   const defaultDir = deps.defaultDir();
+  // A chat that started before its account signed in again elsewhere still runs in the old directory.
   const accountAt = (dir: string) =>
-    registry.accounts.find((account) => account.provider === provider && canonical(account.home) === canonical(dir)) ?? null;
+    registry.accounts.find((account) => account.provider === provider && canonical(account.home) === canonical(dir)) ??
+    registry.accounts.find(
+      (account) => account.provider === provider && (account.formerHomes ?? []).some((former) => canonical(former) === canonical(dir)),
+    ) ??
+    null;
   const dirOfInjected = (injected: string) => (injected === "" ? defaultDir : injected);
   const notes: string[] = [];
   const pinned = chat.pinnedDir == null ? null : accountAt(chat.pinnedDir);

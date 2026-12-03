@@ -8,7 +8,7 @@ export const nextSource = z.enum([
   "auto",
   /** The provider's default account. */
   "default",
-  /** No default: the chat's own folder's login. `account` is empty. */
+  /** No default: a new chat is refused until one is chosen. `account` is empty. */
   "folder",
 ]);
 

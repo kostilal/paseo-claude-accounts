@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLAUDE_DIR, displayName, uniqueId } from "./naming.ts";
+import { CLAUDE_DIR, accountLabel, displayName, uniqueId } from "./naming.ts";
 
 test("a per-job directory is named for the job that owns it", () => {
   assert.equal(displayName("/Users/me/Documents/Work/Projects/acme/.claude-data"), "acme");
@@ -52,4 +52,11 @@ test("the directory pattern takes .claude and .claude plus a separator and a nam
 
 test("a name that only resembles a profile keeps its own name", () => {
   assert.equal(displayName("/Users/me/.claudex"), ".claudex");
+});
+
+test("an account still named after its directory's random name reads as a new account", () => {
+  const strings = { newAccount: "New account", notLoggedIn: "Not logged in" };
+  assert.equal(accountLabel("3cb75c53-7e83-4624-9f30-29ed42f04229", strings), "New account");
+  assert.equal(accountLabel("work", strings), "work");
+  assert.equal(accountLabel("", strings), "Not logged in");
 });

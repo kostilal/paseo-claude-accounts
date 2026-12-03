@@ -360,3 +360,58 @@ test("with nothing to verify by, nothing is claimed", async () => {
   const result = await switchAccount(input, deps([], { chat: async () => claudeChat() }));
   assert.equal(result.applied, "");
 });
+
+// After the turn: a working chat is not cut off.
+
+test("after the turn: a busy chat is bound now and restarted once its work is done, nothing is cut off", async () => {
+  const log: string[] = [];
+  const deferred: string[] = [];
+  const result = await switchAccount(
+    { ...input, afterTurn: true },
+    deps(log, {
+      chat: async () => claudeChat({ busy: true, status: "running" }),
+      defer: (agentId, account, previous) => deferred.push(`${agentId}:${account}:${previous}`),
+    }),
+  );
+  assert.equal(result.applied, "after-turn");
+  assert.equal(result.interrupted, false);
+  assert.equal(result.to, "home");
+  assert.deepEqual(log, ["write"], "bound, not reloaded");
+  assert.deepEqual(deferred, ["ag1:home:null"]);
+});
+
+test("after the turn: an idle chat with a subagent still running waits too", async () => {
+  const log: string[] = [];
+  let deferred = 0;
+  const result = await switchAccount(
+    { ...input, afterTurn: true },
+    deps(log, { chat: async () => claudeChat(), working: async () => true, defer: () => void (deferred += 1) }),
+  );
+  assert.equal(result.applied, "after-turn");
+  assert.equal(deferred, 1);
+  assert.ok(!log.includes("reload"));
+});
+
+test("after the turn: an idle chat with nothing running is restarted at once", async () => {
+  const log: string[] = [];
+  let deferred = 0;
+  const result = await switchAccount(
+    { ...input, afterTurn: true },
+    deps(log, { chat: async () => claudeChat(), working: async () => false, defer: () => void (deferred += 1) }),
+  );
+  assert.equal(deferred, 0);
+  assert.ok(log.includes("reload"));
+  assert.notEqual(result.applied, "after-turn");
+});
+
+test("now: a busy chat is restarted at once, its turn cut off, as asked", async () => {
+  const log: string[] = [];
+  let deferred = 0;
+  const result = await switchAccount(
+    input,
+    deps(log, { chat: async () => claudeChat({ busy: true, status: "running" }), defer: () => void (deferred += 1) }),
+  );
+  assert.equal(deferred, 0);
+  assert.ok(log.includes("reload"));
+  assert.equal(result.interrupted, true);
+});

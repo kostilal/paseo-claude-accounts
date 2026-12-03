@@ -97,3 +97,14 @@ test("a write that fails is logged and never reaches the caller", async () => {
   assert.equal(lines.length, 1);
   assert.equal((await history.samplesOf(["/a"])).length, 1);
 });
+
+test("an account's readings follow it to the directory it signed in again in", async () => {
+  const { history, path } = await fresh();
+  await history.record("/old", ok(null, 10), NOW - HOUR);
+  await history.record("/new", ok(null, 12), NOW);
+  await history.move("/old", "/new");
+  assert.deepEqual((await history.samplesOf(["/new"])).map((sample) => sample.week?.used), [10, 12]);
+  assert.deepEqual(await history.samplesOf(["/old"]), []);
+  const reread = createHistory({ path, now: () => NOW, log: () => {} });
+  assert.equal((await reread.samplesOf(["/new"])).length, 2, "the move is on disk");
+});

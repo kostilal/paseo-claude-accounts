@@ -53,6 +53,8 @@ function account(id: string, over: Partial<AccountView> = {}): AccountView {
     usageAt: null,
     heldUntil: null,
     rateLimitTier: "",
+    loginEndsAt: null,
+    lastLogin: null,
     ...over,
   };
 }
@@ -227,17 +229,20 @@ test("one account's meter failing cannot blank the whole block", async () => {
   assert.equal(lines.length, 1);
 });
 
-test("a logged-in directory nobody registered is offered, marked unregistered", async () => {
+test("nothing found on the machine is offered, of any provider, and nothing is listed as hidden", async () => {
   const view = await createOverview(
-    deps({ discover: async () => [account(WORK), account(PERSONAL), account(SPARE)] }),
+    deps({
+      discover: async () => [
+        account(WORK),
+        account(PERSONAL),
+        account(SPARE, { email: "new@example.com" }),
+        account(CODEX, { provider: "codex", email: "bob@example.com" }),
+      ],
+      readRegistry: async () => registry({ hidden: [SPARE] }),
+    }),
   )(paseo);
-  const suggestion = view.accounts.find((account) => account.registered === false);
-  assert.ok(suggestion, "expected an unregistered suggestion row");
-  assert.equal(suggestion.id, suggestion.home);
-  assert.equal(suggestion.loggedIn, true);
-  // A suggestion is never grouped, so it has no registry account to switch to.
-  assert.deepEqual(suggestion.accountIds, []);
-  assert.equal(suggestion.switchTo, "");
+  assert.equal(view.accounts.some((row) => !row.registered), false);
+  assert.deepEqual(view.hidden, []);
 });
 
 test("a directory the user deleted from the list is not offered back as a suggestion", async () => {
@@ -260,23 +265,6 @@ test("a deleted registered account disappears and its home is not suggested eith
     view.accounts.map((row) => row.id),
     ["personal"],
   );
-});
-
-test("the overview lists what was hidden, named by its login where discovery still sees it", async () => {
-  const view = await createOverview(
-    deps({
-      discover: async () => [account(WORK), account(PERSONAL), account(SPARE, { email: "carol@example.com" })],
-      readRegistry: async () => registry({ hidden: [SPARE, "/Users/me/.claude-gone"] }),
-    }),
-  )(paseo);
-  assert.deepEqual(
-    view.hidden.map((row) => [row.home, row.email, row.loggedIn]),
-    [
-      [SPARE, "carol@example.com", true],
-      ["/Users/me/.claude-gone", "", false],
-    ],
-  );
-  assert.equal(view.hidden[1].name, ".claude-gone");
 });
 
 test("nothing hidden means an empty list, not a missing one", async () => {
@@ -468,23 +456,6 @@ test("the bridge id follows switchTo, not the lowest accountId, when the lowest 
   assert.equal(maxRow?.id, "beta");
 });
 
-test("an unregistered suggestion stays its own row, even sharing a login with a registered one", async () => {
-  const view = await createOverview(
-    deps({
-      discover: async () => [...groupedDiscovered(), account(SPARE, { email: MAX_EMAIL, subscriptionType: "max" })],
-      readRegistry: async () => groupedRegistry(),
-    }),
-  )(paseo);
-  const suggestion = view.accounts.find((row) => row.registered === false);
-  assert.ok(suggestion, "expected an unregistered suggestion row");
-  assert.equal(suggestion.home, SPARE);
-  assert.deepEqual(suggestion.accountIds, []);
-  assert.equal(suggestion.switchTo, "");
-  // Not folded into the registered row that shares its login.
-  const maxRow = view.accounts.find((row) => row.email === MAX_EMAIL && row.registered);
-  assert.equal(maxRow?.accountIds.length, 4);
-});
-
 function rowDeps(over: Partial<UsageRowDeps> = {}): UsageRowDeps {
   return {
     knownHomes: async () => [WORK, PERSONAL],
@@ -568,34 +539,6 @@ test("a registered directory outside both discovery families is measurable, not 
 
 const CODEX = "/Users/me/.codex-work";
 const codexAccount = { id: "cdx", label: "Codex", provider: "codex" as const, home: CODEX };
-
-test("a codex directory offered as a suggestion stays codex, and is never measured", async () => {
-  const measured: string[] = [];
-  const view = await createOverview(
-    deps({
-      discover: async () => [account(WORK), account(PERSONAL), account(CODEX, { provider: "codex", email: "bob@example.com" })],
-      usage: usageReader({
-        authorised: () => true,
-        measure: async (dir) => {
-          measured.push(dir);
-          return meter();
-        },
-      }),
-    }),
-  )(paseo);
-  const suggestion = view.accounts.find((row) => row.home === CODEX);
-  assert.equal(suggestion?.registered, false);
-  assert.equal(suggestion?.provider, "codex");
-  assert.equal(suggestion?.usage, "unsupported");
-  assert.equal(measured.includes(CODEX), false);
-});
-
-test("a claude suggestion keeps the claude provider", async () => {
-  const view = await createOverview(
-    deps({ discover: async () => [account(WORK), account(PERSONAL), account(SPARE)] }),
-  )(paseo);
-  assert.equal(view.accounts.find((row) => row.home === SPARE)?.provider, "claude");
-});
 
 test("a registered codex row can be switched to whenever it is logged in", async () => {
   const view = await createOverview(
@@ -699,4 +642,67 @@ test("a row carries the login's rate limit tier", async () => {
     }),
   )(paseo);
   assert.equal(view.accounts[0]?.rateLimitTier, "default_claude_max_20x");
+});
+
+test("only logins Anthropic itself named are reported as seen, never the rewritable cache", async () => {
+  const seen: Array<{ accountId: string; login: { email: string; orgName: string; orgId?: string } }>[] = [];
+  await createOverview(
+    deps({
+      discover: async () => [account(WORK, { email: "cache@example.com" }), account(PERSONAL, { email: "cache2@example.com" })],
+      profile: async (home) => (home === WORK ? { email: "alice@example.com", orgName: "Acme", orgId: "org-acme", rateLimitTier: "" } : null),
+      onVerified: (list) => seen.push(list),
+    }),
+  )(paseo);
+  assert.deepEqual(seen, [[{ accountId: "work", login: { email: "alice@example.com", orgName: "Acme", orgId: "org-acme" } }]]);
+});
+
+test("a row with no login is named after the login its account remembers", async () => {
+  const anna = { email: "anna@example.com", orgName: "" };
+  const view = await createOverview(
+    deps({
+      discover: async () => [account(WORK, { loggedIn: false }), account(PERSONAL, { email: "bob@example.com" })],
+      readRegistry: async () => registry({ accounts: [{ ...workAccount, login: anna }, personalAccount] }),
+    }),
+  )(paseo);
+  const work = view.accounts.find((row) => row.accountIds.includes("work"))!;
+  assert.equal(work.loggedIn, false);
+  assert.deepEqual(work.lastLogin, anna);
+  assert.equal(work.email, "", "the row is still not logged in");
+  assert.equal(view.accounts.find((row) => row.accountIds.includes("personal"))!.lastLogin, null);
+});
+
+test("a registered directory discovery does not scan is identified on its own", async () => {
+  const fresh = "/Users/me/.paseo-claude-accounts/logins/x";
+  const asked: string[] = [];
+  const view = await createOverview(
+    deps({
+      readRegistry: async () => registry({ accounts: [{ ...workAccount, home: fresh }, personalAccount] }),
+      identify: async (dir) => {
+        asked.push(dir);
+        return { loggedIn: true, email: "anna@example.com", orgName: "", subscriptionType: "max" };
+      },
+    }),
+  )(paseo);
+  assert.deepEqual(asked, [fresh], "a directory discovery found is not asked twice");
+  const work = view.accounts.find((row) => row.accountIds.includes("work"))!;
+  assert.equal(work.loggedIn, true);
+  assert.equal(work.email, "anna@example.com");
+});
+
+test("a remembered login that another account holds live gets no row of its own to sign in again", async () => {
+  const anna = { email: "anna@example.com", orgName: "" };
+  const view = await createOverview(
+    deps({
+      discover: async () => [account(WORK, { loggedIn: false }), account(PERSONAL, { email: "anna@example.com" })],
+      readRegistry: async () => registry({ accounts: [{ ...workAccount, login: anna }, personalAccount] }),
+    }),
+  )(paseo);
+  assert.equal(view.accounts.find((row) => row.accountIds.includes("work"))!.lastLogin, null);
+});
+
+test("a row carries when its login ends, from the directory its usage was read from", async () => {
+  const view = await createOverview(
+    deps({ usage: usageReader({ info: () => ({ measuredAt: 1, heldUntil: null, loginEndsAt: 77 }) }) }),
+  )(paseo);
+  assert.equal(view.accounts[0]!.loginEndsAt, 77);
 });

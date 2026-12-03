@@ -2,17 +2,19 @@ import type { PaseoApi } from "./server/paseo.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { mkdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   type AccountView,
   connectAccount,
   fetchUsage,
   listAccounts,
   loginAccount,
+  loginCodeRpc,
+  loginLinkRpc,
   refreshAccountRpc,
   removeAccount,
   snapshotRpc,
-  unhideAccount,
 } from "./shared/accounts.ts";
 import { type RefusalCode, getDefaultRpc, refusalText, setDefaultRpc } from "./shared/defaults.ts";
 import { detectLocale, t } from "./shared/i18n.ts";
@@ -25,12 +27,12 @@ import {
   type Account,
   type Registry,
   accountById,
+  applyBinding,
   bindWorkspace,
   forgetWorkspace,
   registerAccount,
   removeAccounts,
   setDefault,
-  unhideHomes,
   unpinAutomatic,
   workspaceAccount,
 } from "./shared/registry.ts";
@@ -48,9 +50,10 @@ import { chatRpc, describeAccounts, describeRpc, moveCheckRpc } from "./server/c
 import { type ChatFacts, chatFactsOf, readChatAccount, resolveChatAccount } from "./server/chatAccount.ts";
 import { checkDefault, defaultOptions } from "./server/defaults.ts";
 import { createFamilies } from "./server/families.ts";
-import { allConfigDirs, createDiscovery, defaultDir, displayName, jobDirFor } from "./server/discover.ts";
+import { allConfigDirs, createDiscovery, defaultDir, displayName, jobDirFor, toView } from "./server/discover.ts";
 import { ACCOUNT_VAR, directoryExists, sessionEnv, withAskedAccount } from "./server/hook.ts";
 import { openLogin } from "./server/login.ts";
+import { cleanLoginCode, loginLinkIn } from "./server/loginLink.ts";
 import { createChatLimits } from "./server/chatLimits.ts";
 import { createHistory } from "./server/history.ts";
 import { FRESH_FOR_MS, usedSummary } from "./server/limits.ts";
@@ -62,7 +65,7 @@ import { createProfiles, ownLogin } from "./server/profile.ts";
 import { createEventRing } from "./server/pulse-events.ts";
 import { createPulse, pulseEventsRpc, pulseLoginsOf, pulseManifestRpc, pulseSnapshotRpc } from "./server/pulse.ts";
 import { createPulseRefresh } from "./server/pulseRefresh.ts";
-import { type CliProvider, createSessionDirs } from "./server/sessionDir.ts";
+import { type CliProvider, createSessionDirs, liveLoginDir } from "./server/sessionDir.ts";
 import { createSessionLedger } from "./server/sessionLedger.ts";
 import { createProjects } from "./server/projects.ts";
 import { createReadings } from "./server/readings.ts";
@@ -72,8 +75,11 @@ import { createSerial } from "./server/serial.ts";
 import { createSnapshot } from "./server/snapshot.ts";
 import { OVERVIEW_SNAPSHOT_FILE, STATE_FILE, USAGE_HISTORY_FILE, USAGE_READINGS_FILE, loadRegistry, readRegistry, writeRegistry } from "./server/store.ts";
 import { switchAccount } from "./server/switchAccount.ts";
+import { createDeferredRestarts } from "./server/deferred.ts";
+import { subagentsWorking } from "./server/subagents.ts";
 import { transcriptExists, unsavedSession } from "./server/transcript.ts";
 import { listChats, switchAll } from "./server/switchAll.ts";
+import { createLoginKeeper, followRenames, reloginHomes } from "./server/logins.ts";
 import { createUsage, liveDeps } from "./server/usage.ts";
 
 export default function contribute(server: PluginServerContext) {
@@ -144,9 +150,12 @@ export default function contribute(server: PluginServerContext) {
   /** One queue for the read-modify-writes this feature adds, so chats starting together and a
    *  workspace being set or archived never write over each other. */
   const serial = createSerial();
+  /** Accounts renamed from their directory's random name, old id to new: a writer that read the
+   *  registry before the rename still writes the old id, and is pointed at the new one. */
+  const renames = new Map<string, string>();
   const update = (change: (registry: Registry) => Registry) =>
     serial(async () => {
-      const next = change(await readRegistry());
+      const next = followRenames(change(await readRegistry()), renames);
       await persist(next);
       return next;
     });
@@ -226,12 +235,41 @@ export default function contribute(server: PluginServerContext) {
   }
 
   const overviewFor = createOverview({
-    discover: (paths, refresh) => discovery.discover(paths, refresh),
+    // The registered directories only: nothing is looked for on the machine.
+    discover: async (_paths, refresh) => {
+      const registry = await readRegistry();
+      return Promise.all(
+        registry.accounts.map(async (account) => toView(account.home, await discovery.identify(account.home, refresh), account.provider)),
+      );
+    },
+    identify: (dir, refresh) => discovery.identify(dir, refresh),
     readRegistry,
     projects,
     usage,
     defaultDir,
     profile: (home, refresh) => profiles.identityOf(home, defaultDir(), { refresh }),
+    onVerified: (seen) => void keeper.remember(seen).catch((error: unknown) => log(`accounts: could not remember logins: ${String(error)}`)),
+    log,
+  });
+
+  /** Remembers whose login each account is and finishes sign-ins into fresh directories. */
+  const keeper = createLoginKeeper({
+    readRegistry,
+    update,
+    profile: async (home) => {
+      const answer = await profiles.identityOf(home, defaultDir(), { refresh: true });
+      return answer === null ? null : { email: answer.email, orgName: answer.orgName, ...(answer.orgId === "" ? {} : { orgId: answer.orgId }) };
+    },
+    // Under the plugin's own folder and random, so two sign-ins never share one.
+    newHome: () => join(dirname(STATE_FILE), "logins", randomUUID()),
+    makeDir: async (path) => {
+      await mkdir(path, { recursive: true, mode: 0o700 });
+    },
+    moveHistory: (from, to) => history.move(from, to),
+    onRenamed: (from, to) => {
+      renames.set(from, to);
+      log(`accounts: ${from} is named ${to} after its login`);
+    },
     log,
   });
 
@@ -267,26 +305,39 @@ export default function contribute(server: PluginServerContext) {
     defaultDir,
   });
 
-  /** The directory an account id names. An unregistered suggestion is addressed by its own
-   *  absolute path. */
+  /** The directory an account id names, or an absolute path as given. */
   async function homeFor(id: string): Promise<{ home: string; provider: ProviderId } | null> {
     if (id.startsWith("/")) return { home: id, provider: providerForHome(id) ?? "claude" };
     const account = accountById(await readRegistry(), id);
     return account === null ? null : { home: account.home, provider: account.provider };
   }
 
-  /** A new directory for an account added from the screen, named so discovery finds it. */
+  /** A new directory for an account added from the screen: Claude's under the plugin's own
+   *  folder, Codex's named so discovery finds it, never one the registry names. */
   async function freshHome(provider: ProviderId): Promise<string> {
+    // A Claude account lives under the plugin's own folder, never where a terminal's `/login`
+    // could write over it.
+    if (provider === "claude") {
+      const home = join(dirname(STATE_FILE), "logins", randomUUID());
+      await mkdir(home, { recursive: true, mode: 0o700 });
+      return home;
+    }
     const stem = provider === "codex" ? ".codex-account-" : ".claude-account-";
+    const registry = await readRegistry();
+    const taken = new Set([...registry.accounts.map((account) => account.home), ...reloginHomes(registry)]);
     for (let n = 1; ; n += 1) {
       const candidate = join(homedir(), `${stem}${n}`);
+      if (taken.has(candidate)) continue;
+      // Created here, not only looked for: two requests at once never get the same one.
       try {
-        await stat(candidate);
-      } catch {
+        await mkdir(candidate);
         return candidate;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
     }
   }
+
 
   /** The chat with exactly this id as Paseo has it, or null. */
   const chatLookup = async (paseo: PaseoApi, agentId: string): Promise<ChatFacts | null> =>
@@ -339,7 +390,12 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.handle(listAccounts, async (input, { paseo }) => {
-    const [overview, override] = await Promise.all([overviewFor(paseo, input.refresh, input.force), overridingVar(paseo)]);
+    const settled = await keeper.settle().catch((error: unknown) => {
+      log(`accounts: could not apply a sign-in: ${String(error)}`);
+      return false;
+    });
+    // A finished sign-in moved an account: what was read of its directories is stale.
+    const [overview, override] = await Promise.all([overviewFor(paseo, input.refresh || settled, input.force), overridingVar(paseo)]);
     // Under Auto there is no default account to badge; the one Auto would pick now is shown.
     const registry = await readRegistry();
     const now = registry.defaults?.claude === AUTO ? ((await autoPick("claude"))?.id ?? "") : "";
@@ -401,16 +457,22 @@ export default function contribute(server: PluginServerContext) {
     // Trimmed, because the home is matched against discovery and hashed into a Keychain name.
     const home = input.home === "" ? await freshHome(input.provider) : canonical(input.home);
     if (!home.startsWith("/")) return { ...nothing, code: "not-absolute" as const, error: "" };
-    const registry = await readRegistry();
-    if (registry.accounts.some((account) => account.home === home)) {
+    if ((await readRegistry()).accounts.some((account) => account.home === home)) {
       return { ...nothing, code: "already-registered" as const, error: "" };
     }
     await mkdir(home, { recursive: true });
-    const id = uniqueId(displayName(home), new Set([AUTO, ...registry.accounts.map((a) => a.id)]));
-    const account = { id, label: input.label === "" ? id : input.label, provider: input.provider, home };
-    await persist(registerAccount(registry, account));
+    // Checked and named again inside the queue, where nothing else adds an account meanwhile.
+    let account = null as { id: string; label: string; provider: ProviderId; home: string } | null;
+    await update((current) => {
+      if (current.accounts.some((existing) => existing.home === home)) return current;
+      const id = uniqueId(displayName(home), new Set([AUTO, ...current.accounts.map((a) => a.id)]));
+      account = { id, label: input.label === "" ? id : input.label, provider: input.provider as ProviderId, home };
+      return registerAccount(current, account);
+    });
+    if (account === null) return { ...nothing, code: "already-registered" as const, error: "" };
+    const { id } = account;
     if (!input.login) return { account: id, terminal: "", code: "" as const, error: "" };
-    const opened = await openLogin(paseo, input.provider, account.home, account.label);
+    const opened = signIn(await openLogin(paseo, input.provider, account.home, account.label));
     return { account: id, terminal: opened.terminal, code: opened.code, error: opened.error };
   });
 
@@ -419,18 +481,37 @@ export default function contribute(server: PluginServerContext) {
     const nothing = { removed: [], hidden: [], error: "" };
     const read = await loadRegistry();
     if (read.state === "unreadable") return { ...nothing, code: "registry-unreadable" as const };
-    const result = removeAccounts(read.registry, input.accounts);
+    let result = removeAccounts(read.registry, input.accounts);
     if (!result.ok) return { ...nothing, code: "unknown-account" as const };
-    await persist(result.registry);
+    await update((current) => {
+      const again = removeAccounts(current, input.accounts);
+      if (again.ok) result = again;
+      return again.ok ? again.registry : current;
+    });
     return { removed: result.removed, hidden: result.hidden, code: "" as const, error: "" };
   });
 
-  server.handle(unhideAccount, async (input) => {
-    const read = await loadRegistry();
-    if (read.state === "unreadable") return { restored: [], code: "registry-unreadable" as const, error: "" };
-    const result = unhideHomes(read.registry, input.homes);
-    if (result.restored.length > 0) await persist(result.registry);
-    return { restored: result.restored, code: "" as const, error: "" };
+  /** Login terminals this plugin opened: the only ones whose link is read or that take a code. */
+  const signIns = new Set<string>();
+  function signIn<T extends { terminal: string }>(opened: T): T {
+    if (opened.terminal !== "") signIns.add(opened.terminal);
+    return opened;
+  }
+
+  // For a sign-in from a phone: the link to open in its browser, and the code the page shows.
+  server.handle(loginLinkRpc, async (input, { paseo }) => {
+    if (!signIns.has(input.terminal)) return { url: "", known: false };
+    const captured = await paseo.terminals.ref(input.terminal).capture({ stripAnsi: true }).catch(() => null);
+    return { url: captured === null ? "" : loginLinkIn(captured.lines.join("\n")), known: true };
+  });
+
+  server.handle(loginCodeRpc, async (input, { paseo }) => {
+    if (!signIns.has(input.terminal)) return { code: "unknown-terminal" as const };
+    const code = cleanLoginCode(input.code);
+    if (code === null) return { code: "bad-code" as const };
+    // The code is typed into the prompt and never logged or kept.
+    paseo.terminals.ref(input.terminal).write(`${code}\r`);
+    return { code: "" as const };
   });
 
   // Reports that the login terminal started, not that the login finished.
@@ -438,7 +519,19 @@ export default function contribute(server: PluginServerContext) {
     const found = await homeFor(input.account);
     if (found === null) return { terminal: "", code: "unknown-account" as const, error: "" };
     try {
-      return await openLogin(paseo, found.provider, found.home, displayName(found.home));
+      // A registered Claude account signs in into a fresh directory and moves there once the
+      // login is checked, so a sign-in never writes over the login another account holds.
+      if (found.provider === "claude" && !input.account.startsWith("/")) {
+        const home = await keeper.start(input.account);
+        if (home === null) return { terminal: "", code: "unknown-account" as const, error: "" };
+        const opened = signIn(await openLogin(paseo, "claude", home, input.account).catch(async (error: unknown) => {
+          await keeper.cancel(input.account);
+          throw error;
+        }));
+        if (opened.terminal === "") await keeper.cancel(input.account);
+        return opened;
+      }
+      return signIn(await openLogin(paseo, found.provider, found.home, displayName(found.home)));
     } catch (error) {
       return { terminal: "", code: "" as const, error: error instanceof Error ? error.message : String(error) };
     }
@@ -446,7 +539,7 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(switchAccountRpc, async (input, { paseo }) => {
     const result = await switchAccount(
-      { agentId: input.agentId, accountId: input.account },
+      { agentId: input.agentId, accountId: input.account, afterTurn: input.afterTurn },
       {
         readRegistry,
         writeRegistry: persist,
@@ -457,6 +550,8 @@ export default function contribute(server: PluginServerContext) {
         chat: (agentId) => chatLookup(paseo, agentId),
         unsaved: unsavedOf(paseo),
         reload: (agentId) => reloadAgent(agentId),
+        working: (chat) => subagentsBusy(chat.id, chat.sessionId),
+        defer: (agentId, account, previous) => deferred.defer(paseo, agentId, account, previous),
         // Right after a restart there may be no process yet, so the hook's own record counts first.
         verify: async (_chat, target, since) =>
           judgeApplied({
@@ -469,6 +564,8 @@ export default function contribute(server: PluginServerContext) {
           }),
       },
     );
+    // A switch that restarted the chat (or will on its next open) replaces one waiting for its work.
+    if (result.code === "" && result.applied !== "after-turn") deferred.drop(input.agentId);
     // The popover has closed by the time this answers; the log keeps the reason.
     if (result.code !== "") log(`accounts: switching ${input.agentId} to ${input.account} failed (${result.code}) ${result.error}`.trimEnd());
     else if (result.applied === "pending" || result.applied === "unverified") {
@@ -477,10 +574,48 @@ export default function contribute(server: PluginServerContext) {
     return result;
   });
 
+  /** The directory whose login a chat's open session uses: its process's, else the one the hook
+   *  gave it when it opened (the process only starts with the first turn). "" when neither says. */
+  async function loginDirOf(agentId: string, provider: CliProvider): Promise<string> {
+    const live = await sessionDir(agentId, { provider });
+    if (live.found) return liveLoginDir(live, provider, defaultDir());
+    const opened = ledger.last(agentId);
+    if (opened === undefined || opened.injected === undefined) return "";
+    return canonical(opened.injected === "" ? defaultDir() : opened.injected);
+  }
+
+  /** Whether a subagent still runs in a chat's process (see server/subagents.ts). Subagents live in
+   *  the process, so a chat with none running has none working. */
+  async function subagentsBusy(agentId: string, sessionId: string | null | undefined): Promise<boolean> {
+    if (sessionId === null || sessionId === undefined || sessionId === "") return false;
+    // The process listing shared for a few seconds is enough: a subagent lives for minutes.
+    const live = await sessionDir(agentId, { provider: "claude" });
+    if (!live.found) return false;
+    return subagentsWorking(sessionId, live.configDir ?? defaultDir()).catch(() => false);
+  }
+
+  /** Chats moved while they were working, restarted on the account once that work is done (see
+   *  server/deferred.ts). */
+  const deferred = createDeferredRestarts<PaseoApi>({
+    chat: (api, agentId) => chatLookup(api, agentId),
+    subagentsWorking: (chat) => subagentsBusy(chat.id, chat.sessionId),
+    readRegistry,
+    update,
+    resolveId: (id) => renames.get(id) ?? id,
+    loginDir: (agentId, provider) => loginDirOf(agentId, provider === "codex" ? "codex" : "claude"),
+    unsaved: (api, agentId, chat) => unsavedOf(api)(agentId, chat),
+    reload: (agentId) => reloadAgent(agentId),
+    log,
+  });
+
+  server.on("agent.turn_ended", ({ agent }, { paseo }) => deferred.turnEnded(paseo, agent.id));
+  server.on("agent.archived", ({ agent }) => deferred.drop(agent.id));
+  server.on("agent.closed", ({ agent }) => deferred.drop(agent.id));
+
   server.handle(switchAllRpc, async (input, { paseo }) => {
     const result = await switchAll(input.account, {
       readRegistry,
-      writeRegistry: persist,
+      update,
       exists: directoryExists,
       identify: (home) => discovery.identify(home),
       chats: async () => {
@@ -488,7 +623,14 @@ export default function contribute(server: PluginServerContext) {
         const known = await families.all(paseo, true);
         return (await listChats(paseo)).map((chat) => ({ ...chat, provider: familyOf(chat.provider, known)?.family ?? chat.provider }));
       },
+      running: (chat) => loginDirOf(chat.id, chat.provider === "codex" ? "codex" : "claude"),
+      busyNow: async (agentId) => {
+        const chat = await chatLookup(paseo, agentId);
+        return chat !== null && (chat.busy || (await subagentsBusy(agentId, chat.sessionId)));
+      },
+      subagentsWorking: (chat) => subagentsBusy(chat.id, chat.sessionId),
       reload: (agentId) => reloadAgent(agentId),
+      defer: (agentId, account, previous) => deferred.defer(paseo, agentId, account, previous),
       hasTranscript: transcriptCheck(paseo, null),
     });
     // The screen only has room for counts; the reasons go here.
@@ -505,6 +647,7 @@ export default function contribute(server: PluginServerContext) {
         ...loginDeps,
         readRegistry,
         projectHome: () => homeOfChat(input.agentId, input.cwd, paseo),
+        running: async () => (await loginDirOf(input.agentId, "claude")) || null,
       },
     );
     return { ...state, overridingVar: override };
@@ -575,18 +718,16 @@ export default function contribute(server: PluginServerContext) {
   server.before("agent.session_open", async (input, { paseo }) => {
     const strings = await serverStrings();
     const env = await sessionEnv(input.request, {
-      readRegistry,
+      // A file this version cannot read is not "no accounts": every chat would be refused or
+      // placed anew. Throwing makes the hook leave the session as Paseo built it.
+      readRegistry: async () => {
+        const read = await loadRegistry();
+        if (read.state === "unreadable") throw new Error(`${STATE_FILE} could not be read`);
+        return read.registry;
+      },
       writeRegistry: persist,
       directoryExists,
       defaultDir,
-      // Where a new chat would run without the plugin: an explicit directory, else the
-      // project's, else the daemon's. Asked again past the cache before refusing, in case
-      // the person has just logged in.
-      ownLogin: async (request) => {
-        const dir = canonical(request.env.CLAUDE_CONFIG_DIR || (await jobDirFor(request.cwd)) || unboundDir());
-        if ((await discovery.identify(dir)).loggedIn) return { dir, loggedIn: true };
-        return { dir, loggedIn: (await discovery.identify(dir, true)).loggedIn };
-      },
       autoPick,
       update,
       family: (provider) => families.of(paseo, provider),

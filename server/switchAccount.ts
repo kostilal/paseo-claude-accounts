@@ -11,6 +11,9 @@ export { switchTarget };
 export interface SwitchInput {
   agentId: string;
   accountId: string;
+  /** Restart the chat once its work is done (its turn, and any subagent still running in its
+   *  process) rather than now. Without it a busy chat's turn is cut off. */
+  afterTurn?: boolean;
 }
 
 export interface SwitchDeps extends MoveDeps {
@@ -20,6 +23,12 @@ export interface SwitchDeps extends MoveDeps {
    *  interleave with. */
   update?(change: (registry: Registry) => Registry): Promise<Registry>;
   reload(agentId: string): Promise<{ code: ReloadCode; error: string }>;
+  /** Whether a restart now would cut work off: a turn, or a subagent running in the chat's
+   *  process. Absent: only a turn the chat facts show counts. */
+  working?(chat: ChatFacts): Promise<boolean>;
+  /** Restarts the chat on `account` once its work is done, putting `previous` back if that fails.
+   *  Absent: `afterTurn` restarts now. */
+  defer?(agentId: string, account: string, previous: string | null): void;
   /** Whether the restarted session took the account (see server/applied.ts). Absent: not claimed. */
   verify?(chat: ChatFacts | null, target: Account, since: number): Promise<{ verdict: "match" | "mismatch" | "unknown"; reason: string }>;
   now?(): number;
@@ -34,7 +43,7 @@ export interface SwitchResult {
   from: string;
   /** The account it is bound to now because of this call; "" when nothing moved. */
   to: string;
-  applied: "" | "verified" | "next-open" | "pending" | "unverified";
+  applied: "" | "verified" | "next-open" | "pending" | "unverified" | "after-turn";
   /** A turn was in progress when the restart began and may have been cut off. */
   interrupted: boolean;
 }
@@ -85,6 +94,15 @@ export async function switchAccount(input: SwitchInput, deps: SwitchDeps): Promi
   // A chat that is not running has nothing to restart: the hook applies the binding when it opens.
   if (chat !== null && chat.status === "closed") {
     return { code: "", error: "", from, to: target.id, applied: "next-open", interrupted };
+  }
+
+  // Working: the restart waits until the work is done, so nothing is cut off.
+  if (input.afterTurn === true && deps.defer !== undefined && chat !== null) {
+    const working = chat.busy || ((await deps.working?.(chat).catch(() => false)) ?? false);
+    if (working) {
+      deps.defer(input.agentId, target.id, previous ?? null);
+      return { code: "", error: "", from, to: target.id, applied: "after-turn", interrupted: false };
+    }
   }
 
   const restart = deps

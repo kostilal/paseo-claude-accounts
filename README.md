@@ -31,13 +31,20 @@ composer: the session restarts on that account and the conversation carries on.
   asking the usage service anything more.
 - **Per chat.** A switch moves one chat. Other chats, even in the same project, stay where they are.
 - **All chats at once.** "Move all chats here" on an account, pressed twice, moves every chat in
-  every workspace onto it and makes it the default: chats opened later start on it too. Idle chats restart on it now, closed ones when they next open; a chat in the middle of
-  a turn is left alone rather than cut off.
+  every workspace onto it and makes it the default: chats opened later start on it too. A chat
+  takes a login when its session opens, so the running chats on another login are restarted on it
+  at once, one that is working as soon as its work is done (its turn, and any subagent still running
+  in it, which a restart would kill); a closed chat takes it when it next opens, and a chat already
+  on it is left alone. Paseo keeps a chat's activity time across such a restart. On a Codex account
+  the button is not offered: a Codex chat keeps its conversation in its account's folder and cannot
+  move, so a Codex account is only made the default.
 - **Default for new chats.** Settings → Plugins → Claude Accounts picks the account every new chat
-  starts on, or **Auto**, which picks one by its allowance as each chat opens (see below);
-  existing chats keep theirs. A new chat is not started when the default account cannot be used
-  (removed, or its folder is gone), or when no default is set and the chat's own folder has no
-  login: Paseo shows what to choose instead of an auth error.
+  starts on, or **Auto**, which picks one by its allowance as each chat opens (see below); a chat
+  that already has an account keeps it, and one that has none gets the default when it next opens.
+  A new Claude chat only ever starts on an account of the plugin, never on whatever login its
+  project's config folder holds: with nothing to give it (no default, or a default that cannot be
+  used) it is not started, and Paseo shows what to choose instead. An existing chat in that case
+  opens as before, so it can at least be read.
 - **Default in the header.** The **Users** button in a workspace's header picks the account
   every new chat opens on: **Auto**, or one account. The pill above a chat switches that chat.
 - **On an account's card.** The **Default** chip at the top of a card on the Accounts screen is
@@ -71,27 +78,46 @@ If `paseo` is not on your PATH, it is at `/Applications/Paseo.app/Contents/Resou
 
 ## Getting started
 
-1. **Add your accounts.** Open **Accounts**. Config directories that are already logged in show up
-   under *Found on this machine*; press **Add** on each one you want. To add a subscription you
-   have not used from this Mac yet, press **Add account**: a terminal opens `claude auth login`
-   in a new `~/.claude-account-N` directory. Log in there and the account appears by itself.
-2. **Switch.** In any Claude chat, press the pill and pick an account. If the agent is in the
-   middle of a turn, the first press warns that the turn will be interrupted and the second press
-   switches.
+1. **Add your accounts.** Open **Accounts** and press **Add account** for each subscription: a
+   terminal opens `claude auth login` in a new directory under `~/.paseo-claude-accounts/logins/`.
+   Log in there and the account appears by itself.
+   From a phone, the screen shows the sign-in link: open it in the phone's browser, sign in, and
+   paste the code the page shows into the field under it.
+2. **Switch.** In any Claude chat, press the pill and pick an account. If the agent is working,
+   the chat moves once its work is done (the turn, and any subagent still running), so nothing is
+   cut off; pressing the same account again switches at once and cuts the turn off.
 
 That is all: one login per account, the same login the account's usage is read from. There is no
 second step and no separate switching key.
 
+## Logins end, and are never written over
+
+A Claude Code login lasts about a month from the moment you sign in, and renewing its access
+token does not move that date (`refreshTokenExpiresAt` in the Keychain item): when it comes, Claude
+Code clears the login and only a new sign-in helps. Five days before, the account's card says when
+its login ends and offers **Log in**.
+
+**Log in** on an account does not sign in over the directory it uses. It opens `claude auth login`
+in a fresh directory under `~/.paseo-claude-accounts/logins/`, and once that sign-in finishes the
+plugin asks Anthropic whose login it is. The same login: the account moves to the new directory,
+its chats follow as their sessions next open, and its usage history moves with it. Another login:
+the account stays as it was and the new login is added as an account of its own.
+
+Each account remembers whose login it is. A login that ends stays in the list under its address, as
+an account to sign in again, unless another account holds it live; and the forecast names it among the accounts it leaves out. A `/login`
+typed in a terminal whose `CLAUDE_CONFIG_DIR` is an account's directory writes over that account's
+login: the plugin notices, keeps the directory and its chats with the login now in it, and adds the
+login that was written over as a logged-out account of its own, so it can be signed in again.
+
 ## How it works
 
-**Accounts are config directories.** Claude Code keeps a login per `CLAUDE_CONFIG_DIR`. The plugin
-finds:
-
-- `~/.claude`, the default
-- every `~/.claude-*`, `~/.claude_*` or `~/.claude.*` directory that contains a `.claude.json`
-  (for example the directories you point `CLAUDE_CONFIG_DIR` at for work and personal use)
-- `.claude-data` directories inside your Paseo projects, for setups that keep one config directory
-  per project
+**Accounts are config directories the plugin made.** Claude Code keeps a login per config
+directory. A Claude account is a directory under `~/.paseo-claude-accounts/logins/`, made by **Add
+account** or **Log in**; `~/.claude`, `~/.claude-*` and a project's `.claude-data` are never offered
+as accounts, because a `/login` typed in a terminal there writes over the login. Any chat in any
+project can run on any account: the switch below gives it the account's login, while its
+transcript and settings stay in its own config directory. A `claude` started in a plain terminal,
+outside Paseo, still uses whatever `CLAUDE_CONFIG_DIR` that terminal has.
 
 Several directories signed in to the same login (same email and organisation) are shown as one
 row, because they share one allowance. Who each directory is logged in as is asked of Anthropic
@@ -119,19 +145,26 @@ not the chat's session and is ignored), then at what the `agent.session_open` ho
 the last time it opened (Claude Code only starts with the chat's next turn, so right after a restart
 there is no process yet), then at the account on record for the chat. Where these disagree the
 stronger one wins and the disagreement is named. A chat with none of them has no known account: the
-default account is for new chats and is never put in its place.
+default is what it will open on next, not what it runs on now, so it is never put in its place.
 
 **Which account a new chat opens on.** A new chat is placed once, before Claude Code starts, so
-it never has to be switched (and restarted) on its first turn. In order:
+it never has to be switched (and restarted) on its first turn. An existing chat that has no account
+(or whose account's folder is gone) is placed the same way the next time it opens. Paseo 0.18 opens
+a chat that is not archived the same way to show it as to work in it, so looking at one places it
+too; only a read Paseo marks as history-only is left alone. In order:
 
-1. `PASEO_CLAUDE_ACCOUNT` in the chat's environment: an account id (its folder name, `work` for
-   `~/.claude-work`), e.g. `paseo run --env PASEO_CLAUDE_ACCOUNT=work …`. An id that cannot be
-   used refuses the chat. Codex chats ignore it.
+1. `PASEO_CLAUDE_ACCOUNT` in the chat's environment: an account id as the Accounts screen names it
+   (a new account is named after its address: `anna` for anna@example.com), e.g.
+   `paseo run --env PASEO_CLAUDE_ACCOUNT=anna …`. An id that cannot be used refuses a new chat; an
+   existing chat, which keeps the environment it was created with, goes on as if it named none.
+   Codex chats ignore it.
 2. With **One account per task** on: the account Auto first picked in the workspace.
    `PASEO_CLAUDE_ACCOUNT=@auto` asks for an automatic pick. A **Claude account** attachment on a
    new workspace's first chat is turned into this variable.
 3. The default: an account, or Auto.
-4. The chat's own folder's login.
+
+With none of them a new chat is refused and asked to choose an account; an existing one opens as
+Paseo built it. An existing Codex chat is never placed: it keeps the account it started on.
 
 **Auto** reads each logged-in account's 5-hour and weekly allowance (the cached reading, or a new
 one; an account that takes more than three seconds to check counts as unknown) and picks, among
@@ -187,18 +220,18 @@ history only grows while Paseo is open.
 
 | What | Where |
 |---|---|
-| Accounts, per-chat choices, hidden directories | `~/.paseo-claude-accounts/accounts.json` |
+| Accounts with the login each remembers (its address and organisation), per-chat choices, hidden directories (mode 0600) | `~/.paseo-claude-accounts/accounts.json` |
+| Config directories for sign-ins from **Log in**, one per sign-in; each holds a login like any other | `~/.paseo-claude-accounts/logins/<id>/` |
 | The last overview the Accounts screen was given, with its emails (mode 0600) | `~/.paseo-claude-accounts/overview-snapshot.json` |
 | The last eight days of usage readings, for the forecast: percentages and reset times (mode 0600) | `~/.paseo-claude-accounts/usage-history.json` |
 | Each account's last usage reading and any wait the usage service asked for, so a reload keeps them (mode 0600) | `~/.paseo-claude-accounts/usage-readings.json` |
 | Each account's login | Claude Code's own Keychain item for that config directory; the plugin reads it, never writes it |
 
-The plugin keeps no secret of its own: it stores no tokens, the state file holds only account
-labels, directories and chat choices, and the saved overview holds what the Accounts screen shows. A switched session names the account's directory in its
+The plugin keeps no secret of its own: it stores no tokens, the state file holds account
+labels, directories, the address each login belongs to and chat choices, and the saved overview holds what the Accounts screen shows. A switched session names the account's directory in its
 process environment; Claude Code reads the login from the Keychain itself.
 
 The **trash** icon on the Accounts screen only forgets an account: its directory and login stay.
-**Show hidden** brings it back.
 
 ## Settings
 
@@ -225,7 +258,7 @@ on, and move one chat or every chat to an account. The plugin describes this its
 | `accounts`, `accounts_fresh` | Every login with its 5-hour and weekly allowance, from the cache or measured now. |
 | `chat_account`, `chat_account_fresh` | For one chat, by its full id: the account it runs on (id, label, email, organisation, plan), what that rests on (`basis`: process, session, binding or none) and where the sources disagree (`note`), and that account's 5-hour and weekly windows: percent used and left, when each resets, and how old the numbers are (`usageAgeSeconds`, `usageStale`, `usageHeldSeconds` while the usage endpoint rate-limits). |
 | `chat_move_check` | A dry run of a move that changes nothing: the chat, the account it is on, the account it would move to, and why it cannot (`unknown-chat`, `archived`, `provider-mismatch`, `unsupported-provider`, `unknown-account`, `not-logged-in`, `missing-directory`, `first-turn`). |
-| `switch_chat` | Moves one chat. Confirmed first against the dry run, and reported with `from`, `to`, `interrupted` and `applied` (`verified`, `next-open`, `pending`, `unverified`). |
+| `switch_chat` | Moves one chat; a working one once its work is done. Confirmed first against the dry run, and reported with `from`, `to`, `interrupted` and `applied` (`verified`, `after-turn`, `next-open`, `pending`, `unverified`). |
 | `switch_all` | Moves every chat to an account and makes it the default. |
 
 Moves are read back to you before they run, naming the chat from Paseo's own data and the accounts
@@ -262,12 +295,12 @@ events. The handlers never refuse: they cannot tell Pulse from anybody else.
 
 - **macOS only.** A session reads its login from the Keychain by directory, which the
   `CLAUDE_SECURESTORAGE_CONFIG_DIR` variable redirects; the switch is built on that.
-- **A switch restarts the session**, which ends a turn in progress. It is refused until the chat's
-  first turn is saved: Claude Code writes the transcript a few seconds into that turn, and a
+- **A switch restarts the session.** A chat that is working waits for its work to end; a switch made
+  at once ends a turn in progress, and kills any subagent still running in the chat (Paseo then
+  shows that subagent as working for ever). It is refused until the chat's first turn is saved: Claude Code writes the transcript a few seconds into that turn, and a
   restart before then leaves Paseo resuming a session that does not exist ("No conversation
   found"). Only chats created in the last ten minutes are checked, so a wrong refusal lasts ten
   minutes at most; a chat left empty for longer before its first message is not protected.
-  "Move all chats here" skips such chats.
 - **One Claude chat moves at a time; a single Codex chat does not.** A Codex session keeps its
   history in the folder it runs in, so pointing one chat at another account's folder would leave the
   conversation behind. An archived chat is not moved either, since a restart would bring it back from
@@ -297,6 +330,12 @@ then PATH. A daemon started from the Dock does not get your shell's PATH.
 
 **A switch did nothing.** Check `paseo plugin logs claude-accounts`. The hook logs one line when it
 leaves a session alone, for example when the account's directory is gone.
+
+**Upgrading to logins kept per account.** Claude accounts now live only in folders the plugin makes
+under `~/.paseo-claude-accounts/logins/`; nothing on the machine is offered as an account any more.
+An existing chat with no account gets the default when it next opens, possibly on another
+subscription than the project folder's login it used before, and with no default set a new Claude
+chat is refused until one is chosen.
 
 **Upgrading from 0.1.x.** The old per-account switching keys are no longer used; the plugin deletes
 them from the Keychain and drops them from the state file on its first run. Each account now runs on

@@ -169,7 +169,7 @@ export async function identify(
 }
 
 /** The row the screen draws for a discovered directory, before usage or grouping is known. */
-function toView(dir: string, identity: Identity, provider: ProviderId): AccountView {
+export function toView(dir: string, identity: Identity, provider: ProviderId): AccountView {
   return {
     id: dir,
     name: displayName(dir),
@@ -193,6 +193,8 @@ function toView(dir: string, identity: Identity, provider: ProviderId): AccountV
     usageAt: null,
     heldUntil: null,
     rateLimitTier: "",
+    loginEndsAt: null,
+    lastLogin: null,
   };
 }
 

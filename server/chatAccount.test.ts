@@ -155,6 +155,13 @@ test("a running claude process that agrees with the binding is the proof", async
   assert.equal(resolved.note, "");
 });
 
+test("a process still running on an account's former directory is on that account", async () => {
+  const live: SessionDir = { found: true, configDir: "/p/.claude-data", credentialDir: "/Users/me/.claude-account-5-old" };
+  const moved = { ...five, formerHomes: ["/Users/me/.claude-account-5-old"] };
+  const resolved = await resolveChatAccount(chat(), resolveDeps({ live, registry: { accounts: [one, moved, shop, cdx] } }));
+  assert.equal(resolved.account?.id, "account-5");
+});
+
 test("a process that runs elsewhere than the binding says is what the chat is on, and the disagreement is named", async () => {
   const live: SessionDir = { found: true, configDir: "/p/.claude-data", credentialDir: five.home };
   const resolved = await resolveChatAccount(chat(), resolveDeps({ live, registry: { agents: { ag1: "account-1" } } }));

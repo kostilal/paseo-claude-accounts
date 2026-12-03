@@ -11,6 +11,7 @@ const entry = z.object({
   at: z.number(),
   measuredAt: z.number(),
   heldUntil: z.number().nullable(),
+  loginEndsAt: z.number().nullable().optional(),
   result: z.object({ state: usageState, fiveHour: bar.nullable(), sevenDay: bar.nullable(), error: z.string() }),
   freshFor: z.number().optional(),
   onForce: z.enum(["retake", "floor", "keep"]),

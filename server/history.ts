@@ -108,6 +108,23 @@ export function createHistory(deps: HistoryDeps) {
       });
     },
 
+    /** One directory's readings moved under another, for an account that signed in again into
+     *  a fresh directory: its pace is the same login's. Resolves in every case. */
+    move(from: string, to: string): Promise<void> {
+      if (from === to) return Promise.resolve();
+      return serial(async () => {
+        await load();
+        const moving = rows.get(from);
+        if (moving === undefined) return;
+        const merged = [...(rows.get(to) ?? []), ...moving].sort((a, b) => a[0] - b[0]);
+        rows.delete(from);
+        rows.set(to, merged);
+        await write();
+      }).catch((error: unknown) => {
+        log(`accounts: could not move the usage history: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    },
+
     /** Every reading of these directories, oldest first. */
     async samplesOf(homes: readonly string[]): Promise<Sample[]> {
       await load();

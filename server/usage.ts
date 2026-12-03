@@ -242,6 +242,7 @@ export function createUsage(deps: UsageDeps = liveDeps, freshForMs: () => number
           at,
           measuredAt: keeping && earlier ? earlier.measuredAt : at,
           heldUntil: at + wait,
+          loginEndsAt: credential.loginEndsAt ?? null,
           result: kept,
           freshFor: wait,
           onForce: "keep",
@@ -265,13 +266,13 @@ export function createUsage(deps: UsageDeps = liveDeps, freshForMs: () => number
       const earlier = cache.get(dir);
       if (earlier !== undefined && (earlier.result.fiveHour !== null || earlier.result.sevenDay !== null)) {
         const kept: UsageResult = { ...earlier.result, state: "error", error: message };
-        cache.set(dir, { at: now(), measuredAt: earlier.measuredAt, heldUntil: null, result: kept, onForce });
+        cache.set(dir, { at: now(), measuredAt: earlier.measuredAt, heldUntil: null, loginEndsAt: earlier.loginEndsAt ?? null, result: kept, onForce });
         return kept;
       }
       result = blank("error", message);
     }
     const measuredAt = now();
-    const entry: Entry = { at: measuredAt, measuredAt, heldUntil: null, result, onForce };
+    const entry: Entry = { at: measuredAt, measuredAt, heldUntil: null, loginEndsAt: credential.loginEndsAt ?? null, result, onForce };
     cache.set(dir, entry);
     if (result.state === "ok") {
       void deps.saved?.save(dir, entry);
@@ -288,7 +289,9 @@ export function createUsage(deps: UsageDeps = liveDeps, freshForMs: () => number
      *  nothing was measured. */
     info: (dir: string): UsageInfo | null => {
       const entry = cache.get(dir);
-      return entry === undefined ? null : { measuredAt: entry.measuredAt, heldUntil: entry.heldUntil };
+      return entry === undefined
+        ? null
+        : { measuredAt: entry.measuredAt, heldUntil: entry.heldUntil, loginEndsAt: entry.loginEndsAt ?? null };
     },
     /** Whether a reading is due. `force` (the Reload button) may retake a fresh reading as
      *  far as its `onForce` allows. */

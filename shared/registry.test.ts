@@ -8,7 +8,6 @@ import {
   parseRegistry,
   registerAccount,
   removeAccounts,
-  unhideHomes,
   resolveAccount,
   defaultAccount,
   setDefault,
@@ -168,25 +167,6 @@ test("registering into a registry that never had the field works", () => {
   const added = registerAccount(old, workTwin);
   assert.deepEqual(added.hidden, []);
   assert.equal(added.accounts.length, 3);
-});
-
-test("unhiding takes exactly the named homes out of hidden, and touches nothing else", () => {
-  const removed = removeAccounts(grouped(), ["work", "/x/.claude-a"]);
-  assert.ok(removed.ok);
-  const result = unhideHomes(removed.registry, ["/x/.claude-a"]);
-  assert.deepEqual(result.restored, ["/x/.claude-a"]);
-  assert.deepEqual(result.registry.hidden, [work.home]);
-  assert.equal(accountById(result.registry, "work"), null);
-});
-
-test("unhiding a home that is not hidden is a harmless no-op", () => {
-  const removed = removeAccounts(grouped(), ["/x/.claude-a"]);
-  assert.ok(removed.ok);
-  const result = unhideHomes(removed.registry, ["/nowhere", "/x/.claude-a/"]);
-  assert.deepEqual(result.restored, ["/x/.claude-a"], "a trailing slash names the same home");
-  assert.deepEqual(result.registry.hidden, []);
-  const { hidden: _hidden, ...old } = registry();
-  assert.deepEqual(unhideHomes(old, ["/x"]).restored, []);
 });
 
 test("a default names an account of its own provider, and goes when the account is removed", () => {

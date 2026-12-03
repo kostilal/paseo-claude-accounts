@@ -43,6 +43,8 @@ const row = (id: string): AccountView => ({
   usageAt: T0 - 20 * MINUTE,
   heldUntil: null,
   rateLimitTier: "default_claude_max_20x",
+  loginEndsAt: null,
+  lastLogin: null,
 });
 
 const reading = (used: number): UsageResult => ({

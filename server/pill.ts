@@ -1,3 +1,4 @@
+import { canonical } from "../shared/path.ts";
 import type { Identity } from "../shared/parse.ts";
 import { PROVIDERS } from "../shared/providers.ts";
 import { accountById, type Registry, resolveAccount } from "../shared/registry.ts";
@@ -32,6 +33,9 @@ export interface PillDeps {
   /** Who a Claude directory's own login belongs to, asked of Anthropic; see server/profile.ts.
    *  Absent, or null: the identity `identify` reported stands. */
   profile?(home: string): Promise<ProfileIdentity | null>;
+  /** The directory whose login the chat's running process uses, or null when none runs. Absent:
+   *  the binding stands. */
+  running?(): Promise<string | null>;
 }
 
 /** A logged-out login's usage: nothing to read. */
@@ -67,7 +71,16 @@ export async function pillStateFor(input: PillInput, deps: PillDeps): Promise<Pi
     projectHome === null
       ? null
       : (registry.accounts.find((account) => account.home === projectHome)?.id ?? null);
-  const current = bound ?? (projectAccountId === null ? null : accountById(registry, projectAccountId));
+  // A running process is what the chat is on now: a binding only takes effect when its session
+  // next opens, so the two differ until then, and the pill names the one doing the work.
+  const runningDir = input.agentId === "" || deps.running === undefined ? null : await deps.running().catch(() => null);
+  const runningOn =
+    runningDir === null
+      ? null
+      : (registry.accounts.find(
+          (account) => canonical(account.home) === canonical(runningDir) || (account.formerHomes ?? []).some((dir) => canonical(dir) === canonical(runningDir)),
+        ) ?? null);
+  const current = runningOn ?? bound ?? (projectAccountId === null ? null : accountById(registry, projectAccountId));
 
   // A missing `claude` binary affects every directory, so it is reported once for the list
   // rather than as a column of "Not logged in". Other failures reject the call.
@@ -137,6 +150,7 @@ export async function pillStateFor(input: PillInput, deps: PillDeps): Promise<Pi
   const currentRow = accounts.find((row) => row.current) ?? null;
   return {
     currentId: current?.id ?? "",
+    pendingId: runningOn !== null && bound !== null && bound.id !== runningOn.id ? bound.id : "",
     error: claudeMissing ? ("claude-not-found" as const) : ("" as const),
     overridingVar: "",
     tightest:

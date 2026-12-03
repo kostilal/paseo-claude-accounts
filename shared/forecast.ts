@@ -185,7 +185,7 @@ const assumption = z.enum([
   "old-readings",
 ]);
 
-const exclusion = z.enum(["no-meter", "no-reading", "no-week", "no-reset", "no-capacity"]);
+const exclusion = z.enum(["no-meter", "no-reading", "no-week", "no-reset", "no-capacity", "logged-out"]);
 
 const reset = z.object({
   at: z.number(),
@@ -562,7 +562,7 @@ const reading = (bar: { utilization: number; resetsAt: string } | null): SampleW
   return { used: Math.max(0, Math.min(100, bar.utilization)), resetsAt: Number.isFinite(at) ? at : null };
 };
 
-const titleOf = (row: AccountView) => (row.email !== "" ? row.email : row.name);
+const titleOf = (row: AccountView) => (row.email !== "" ? row.email : (row.lastLogin?.email ?? row.name));
 
 const barOf = (window: SampleWindow | null) =>
   window === null ? null : { utilization: window.used, resetsAt: window.resetsAt === null ? "" : new Date(window.resetsAt).toISOString() };
@@ -743,6 +743,13 @@ export function computeForecast(request: ForecastRequest): Forecast {
   const unchecked = new Set(request.unchecked);
   const candidates = request.rows.filter((row) => row.registered && row.loggedIn && !unchecked.has(row.key));
   const excluded: Forecast["excluded"] = [];
+  // An account whose login ended or was written over is still part of the allowance a person
+  // counts on: said out loud rather than silently left out.
+  for (const row of request.rows) {
+    if (row.registered && !row.loggedIn && row.lastLogin !== null && !unchecked.has(row.key)) {
+      excluded.push({ key: row.key, title: titleOf(row), reason: "logged-out" });
+    }
+  }
   const readable = candidates.filter((row) => {
     const reason = whyNot(row);
     if (reason !== null) excluded.push({ key: row.key, title: titleOf(row), reason });
