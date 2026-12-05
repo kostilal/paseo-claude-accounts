@@ -52,6 +52,7 @@ export interface Strings {
   switchProviderMismatch: string;
   switchNotApplied: string;
   switchBusy: string;
+  switchHeld: string;
   pillPending: string;
   pillAgentUnknown: string;
   pillLoadFailed: string;
@@ -333,6 +334,7 @@ const en: Strings = {
   switchProviderMismatch: "That account belongs to another provider than this chat",
   switchNotApplied: "The chat restarted but did not take that account, so its previous one is kept",
   switchBusy: "Switches once this turn is done. Press again to switch now: the turn is cut off.",
+  switchHeld: "Switches once its subagents are done. Press again to switch now: they are cut off.",
   pillPending: "This chat moves here once its work is done, or when it next opens.",
   pillAgentUnknown: "Can't see this chat yet.",
   pillLoadFailed: "Could not load accounts.",
@@ -584,6 +586,7 @@ const ru: Strings = {
   switchProviderMismatch: "Этот аккаунт другого провайдера, чем чат",
   switchNotApplied: "Чат перезапустился, но не взял этот аккаунт, поэтому остаётся прежний",
   switchBusy: "Переключу, когда этот ход закончится. Нажми ещё раз — переключу сейчас, ход оборвётся.",
+  switchHeld: "Переключу, когда закончат сабагенты. Нажми ещё раз — переключу сейчас, сабагенты оборвутся.",
   pillPending: "Чат перейдёт сюда, когда закончит работу или откроется снова.",
   pillAgentUnknown: "Пока не вижу этот чат.",
   pillLoadFailed: "Не удалось загрузить аккаунты.",
@@ -835,6 +838,7 @@ const uk: Strings = {
   switchProviderMismatch: "Цей акаунт іншого провайдера, ніж чат",
   switchNotApplied: "Чат перезапустився, але не взяв цей акаунт, тому лишається попередній",
   switchBusy: "Перемкну, коли цей хід закінчиться. Натисни ще раз — перемкну зараз, хід обірветься.",
+  switchHeld: "Перемкну, коли закінчать субагенти. Натисни ще раз — перемкну зараз, субагенти обірвуться.",
   pillPending: "Чат перейде сюди, коли закінчить роботу або відкриється знову.",
   pillAgentUnknown: "Поки не бачу цей чат.",
   pillLoadFailed: "Не вдалося завантажити акаунти.",

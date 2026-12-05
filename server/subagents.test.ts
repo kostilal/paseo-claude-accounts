@@ -6,8 +6,8 @@ const NOW = 10_000_000;
 const DIR = "/c/projects/-w-acme/s1/subagents";
 
 /** A config directory holding one session's subagents, each with when its transcript was last
- *  written and its meta file (null: none). */
-function world(agents: Record<string, { written: number; meta: string | null }>): SubagentFs {
+ *  written, its meta file (null: none) and the end of its transcript (absent: an ordinary line). */
+function world(agents: Record<string, { written: number; meta: string | null; tail?: string }>): SubagentFs {
   return {
     readdir: async (path) => {
       if (path === "/c/projects") return ["-w-acme", "-w-other"];
@@ -22,8 +22,21 @@ function world(agents: Record<string, { written: number; meta: string | null }>)
       const id = /agent-(\w+)\.meta\.json$/.exec(path)?.[1];
       return id === undefined ? null : (agents[id]?.meta ?? null);
     },
+    readTail: async (path) => {
+      const id = /agent-(\w+)\.jsonl$/.exec(path)?.[1];
+      if (id === undefined || agents[id] === undefined) return null;
+      return agents[id]!.tail ?? lines(thinking);
+    },
   };
 }
+
+/** Transcript lines as Claude Code writes them: one JSON record per line. */
+const lines = (...records: object[]) => records.map((record) => JSON.stringify(record)).join("\n") + "\n";
+const thinking = { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash" }] } };
+const toolResult = { type: "user", message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } };
+const bookkeeping = { type: "api-request" };
+const said = (text: string) => ({ type: "user", message: { role: "user", content: [{ type: "text", text }] } });
+const stopped = said("[Request interrupted by user]");
 
 const running = '{"agentType":"general-purpose","requestShape":"background"}';
 const done = '{"agentType":"general-purpose","requestShape":"background","finished":true}';
@@ -53,4 +66,44 @@ test("a fresh transcript with no meta file counts as working; another session's 
 
 test("a config directory with no projects at all has nothing working", async () => {
   assert.equal(await subagentsWorking("s1", "/nowhere", NOW, world({})), false);
+});
+
+test("one stopped before it finished is not working: its transcript ends with the interrupt", async () => {
+  // TaskStop leaves the meta file as it was at the start: no finished mark, ever.
+  const tail = lines(thinking, toolResult, bookkeeping, stopped);
+  assert.equal(await subagentsWorking("s1", "/c", NOW, world({ a: { written: NOW - 60_000, meta: running, tail } })), false);
+  const forTool = lines(thinking, said("[Request interrupted by user for tool use]"));
+  assert.equal(await subagentsWorking("s1", "/c", NOW, world({ a: { written: NOW - 60_000, meta: running, tail: forTool } })), false);
+});
+
+test("records with nothing to say after the interrupt leave it stopped", async () => {
+  const tail = lines(thinking, stopped, toolResult, bookkeeping);
+  assert.equal(await subagentsWorking("s1", "/c", NOW, world({ a: { written: NOW - 1_000, meta: running, tail } })), false);
+});
+
+test("one sent on after the interrupt is working again", async () => {
+  const resumed = lines(thinking, stopped, said("Carry on with the second half"));
+  assert.equal(await subagentsWorking("s1", "/c", NOW, world({ a: { written: NOW - 1_000, meta: running, tail: resumed } })), true);
+  const answering = lines(stopped, said("Carry on"), thinking);
+  assert.equal(await subagentsWorking("s1", "/c", NOW, world({ a: { written: NOW - 1_000, meta: running, tail: answering } })), true);
+});
+
+test("the interrupt typed into a longer message is not a stop", async () => {
+  const quoted = lines(thinking, said("Why did it say [Request interrupted by user] here?"));
+  assert.equal(await subagentsWorking("s1", "/c", NOW, world({ a: { written: NOW - 1_000, meta: running, tail: quoted } })), true);
+});
+
+test("a last line still being written says nothing, so the subagent counts as working", async () => {
+  const writing = lines(thinking, stopped) + '{"type":"user","message":{"role":"us';
+  assert.equal(await subagentsWorking("s1", "/c", NOW, world({ a: { written: NOW - 1_000, meta: running, tail: writing } })), true);
+});
+
+test("a tail cut in the middle of a line passes over that piece", async () => {
+  const cut = '"text":"half a line"}]}}\n' + lines(thinking, stopped);
+  assert.equal(await subagentsWorking("s1", "/c", NOW, world({ a: { written: NOW - 1_000, meta: running, tail: cut } })), false);
+});
+
+test("a transcript that cannot be read counts as working while it is fresh", async () => {
+  const unreadable: SubagentFs = { ...world({ a: { written: NOW - 1_000, meta: running } }), readTail: async () => null };
+  assert.equal(await subagentsWorking("s1", "/c", NOW, unreadable), true);
 });
