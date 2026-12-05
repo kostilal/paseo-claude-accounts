@@ -188,7 +188,7 @@ test("an account with no 5-hour window has one line, with the week and its reset
 });
 
 test("a spare is another logged-in account with room left", () => {
-  const state = (accounts: PillAccount[]): PillState => ({ currentId: "x", pendingId: "", tightest: 100, accounts, error: "", overridingVar: "" });
+  const state = (accounts: PillAccount[]): PillState => ({ currentId: "x", pendingId: "", held: false, tightest: 100, accounts, error: "", overridingVar: "" });
   assert.equal(hasSpare(state([account({ current: true }), account({ loggedIn: true })])), true);
   assert.equal(hasSpare(state([account({ current: true }), account({ loggedIn: false })])), false);
   assert.equal(
@@ -310,6 +310,7 @@ function twins(currentKey: "own" | "work"): PillState {
   return {
     currentId: currentKey,
     pendingId: "",
+    held: false,
     tightest: null,
     error: "",
     overridingVar: "",

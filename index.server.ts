@@ -648,6 +648,11 @@ export default function contribute(server: PluginServerContext) {
         readRegistry,
         projectHome: () => homeOfChat(input.agentId, input.cwd, paseo),
         running: async () => (await loginDirOf(input.agentId, "claude")) || null,
+        // Only between turns: during one the pill already waits for the turn.
+        held: async () => {
+          const chat = await chatLookup(paseo, input.agentId);
+          return chat !== null && !chat.busy && (await subagentsBusy(chat.id, chat.sessionId));
+        },
       },
     );
     return { ...state, overridingVar: override };

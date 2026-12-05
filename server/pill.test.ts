@@ -63,6 +63,18 @@ test("a chat whose process still runs on another login shows that login, not its
   assert.equal(closed.pendingId, "");
 });
 
+test("a chat a subagent holds between turns says so; a failed look or no chat holds nothing", async () => {
+  assert.equal((await pillStateFor(input, deps({ held: async () => true }))).held, true);
+  assert.equal((await pillStateFor(input, deps({ held: async () => false }))).held, false);
+  assert.equal((await pillStateFor(input, deps())).held, false, "nothing to ask: nothing holds it");
+  const failing = deps({ held: async () => Promise.reject(new Error("ps failed")) });
+  assert.equal((await pillStateFor(input, failing)).held, false);
+  let asked = false;
+  const noChat = await pillStateFor({ ...input, agentId: "" }, deps({ held: async () => (asked = true) }));
+  assert.equal(noChat.held, false);
+  assert.equal(asked, false, "a pill outside a chat never looks");
+});
+
 test("the tightest of the two windows is what the pill reports", async () => {
   const state = await pillStateFor(input, deps());
   assert.equal(state.tightest, 0.62);

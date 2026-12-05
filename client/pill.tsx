@@ -172,7 +172,7 @@ export function AccountPopover(props: PluginButtonContentProps) {
   const queries = useQueryClient();
   const cwd = useAgent(agentId, (agent) => agent.cwd);
   const status = useAgent(agentId, (agent) => agent.status);
-  const busy = status === "running" || status === "initializing";
+  const turnRunning = status === "running" || status === "initializing";
 
   const key = pillKey(agentId);
   const { data, isError, error, refetch, dataUpdatedAt } = useQuery({
@@ -183,6 +183,9 @@ export function AccountPopover(props: PluginButtonContentProps) {
     // The daemon caches the read, so this is cheap.
     refetchInterval: 5_000,
   });
+  // No turn runs, but a subagent does: a restart would kill it, so a press waits for it as for a turn.
+  const held = !turnRunning && data?.held === true;
+  const busy = turnRunning || held;
 
   const reveal = useMutation({
     mutationFn: (account: string) => askUsage({ account }),
@@ -217,8 +220,8 @@ export function AccountPopover(props: PluginButtonContentProps) {
 
 
   // A press while the agent is working moves the chat once that work is done, and arms the row: a
-  // second press switches now, cutting the turn off. Rows stay pressable through a turn because
-  // noticing a limit happens while the agent is working.
+  // second press switches now, cutting off the turn, or the subagents holding the chat. Rows stay
+  // pressable through a turn because noticing a limit happens while the agent is working.
   const [armed, setArmed] = useState<string | null>(null);
   useEffect(() => {
     if (!busy) setArmed(null);
@@ -399,7 +402,7 @@ export function AccountPopover(props: PluginButtonContentProps) {
                     )}
                     </View>
                     {armed === account.switchTo ? (
-                      <Banner theme={theme} tone="info" text={strings.switchBusy} />
+                      <Banner theme={theme} tone="info" text={held ? strings.switchHeld : strings.switchBusy} />
                     ) : (
                       data.pendingId !== "" &&
                       !account.current &&

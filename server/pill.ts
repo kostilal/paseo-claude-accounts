@@ -36,6 +36,8 @@ export interface PillDeps {
   /** The directory whose login the chat's running process uses, or null when none runs. Absent:
    *  the binding stands. */
   running?(): Promise<string | null>;
+  /** Whether a subagent holds the chat between turns (see `PillState.held`). Absent: it does not. */
+  held?(): Promise<boolean>;
 }
 
 /** A logged-out login's usage: nothing to read. */
@@ -151,6 +153,8 @@ export async function pillStateFor(input: PillInput, deps: PillDeps): Promise<Pi
   return {
     currentId: current?.id ?? "",
     pendingId: runningOn !== null && bound !== null && bound.id !== runningOn.id ? bound.id : "",
+    // A failed look holds nothing: the server still waits for the subagent before restarting.
+    held: input.agentId === "" || deps.held === undefined ? false : await deps.held().catch(() => false),
     error: claudeMissing ? ("claude-not-found" as const) : ("" as const),
     overridingVar: "",
     tightest:

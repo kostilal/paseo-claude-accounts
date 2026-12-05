@@ -124,6 +124,9 @@ export const pillState = z.object({
   /** The account the chat is bound to but not on yet: its process still runs on `currentId` and
    *  moves when its work is done or its session next opens. "" when there is none. */
   pendingId: z.string().default(""),
+  /** No turn runs, but a subagent still works in the chat's process: a restart now would kill it.
+   *  A press then waits for it, as for a turn, and a second press switches at once. */
+  held: z.boolean().default(false),
   /** The higher of the current account's two utilizations, 0–100, or null when unknown. */
   tightest: z.number().nullable().default(null),
   accounts: z.array(pillAccount).default([]),
