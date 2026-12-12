@@ -6,7 +6,7 @@ import type { PluginRpcContract } from "@getpaseo/plugin";
 import { accountView, listAccounts } from "../shared/accounts.ts";
 import type { Registry } from "../shared/registry.ts";
 import { switchAccountRpc, switchAllRpc } from "../shared/switch.ts";
-import { chatRpc, describeAccounts, describeRpc, moveCheckRpc, OPERATIONS } from "./capabilities.ts";
+import { chatRpc, chatsRpc, describeAccounts, describeRpc, moveCheckRpc, OPERATIONS } from "./capabilities.ts";
 import { type SwitchDeps, switchAccount } from "./switchAccount.ts";
 import { type Chat, switchAll } from "./switchAll.ts";
 
@@ -16,13 +16,14 @@ const ID = "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 const EXAMPLES: Record<string, Record<string, unknown>> = {
   chat_account: { agentId: ID },
   chat_account_fresh: { agentId: ID },
+  chats_accounts: { states: ["working", "idle"], activeWithinHours: 48, limit: 10 },
   chat_move_check: { agentId: ID, account: "work" },
   switch_chat: { agentId: ID, account: "work" },
   switch_all: { account: "work" },
 };
 
 // The names index.server.ts registers them under.
-const CONTRACTS: Record<string, PluginRpcContract> = { listAccounts, chatRpc, moveCheckRpc, switchAccountRpc, switchAllRpc };
+const CONTRACTS: Record<string, PluginRpcContract> = { listAccounts, chatRpc, chatsRpc, moveCheckRpc, switchAccountRpc, switchAllRpc };
 
 // God Mode's rule for field names whose text it never passes on.
 const SECRET = /token|secret|password|passwd|credential|cookie|bearer|authorization|api.?key|private.?key/i;
@@ -116,7 +117,7 @@ test("one read is the default, and every action is confirmed with a text first",
 
 test("nothing that opens a terminal, touches the Keychain or forgets an account is offered", () => {
   const offered = new Set(describeAccounts().operations.map((op) => op.method));
-  assert.deepEqual([...offered].sort(), ["accounts.chat", "accounts.list", "accounts.move-check", "accounts.switch", "accounts.switch-all"]);
+  assert.deepEqual([...offered].sort(), ["accounts.chat", "accounts.chats", "accounts.list", "accounts.move-check", "accounts.switch", "accounts.switch-all"]);
 });
 
 test("the texts fit the contract's limits, so none is cut", () => {
@@ -206,7 +207,7 @@ test("nothing read out is a secret, and the account rows carry no secret text", 
 test("the operations are exactly the ones God Mode is meant to find, and the old chat read is gone", () => {
   assert.deepEqual(
     OPERATIONS.map((op) => op.id),
-    ["accounts", "accounts_fresh", "chat_account", "chat_account_fresh", "chat_move_check", "switch_chat", "switch_all"],
+    ["accounts", "accounts_fresh", "chat_account", "chat_account_fresh", "chats_accounts", "chat_move_check", "switch_chat", "switch_all"],
   );
 });
 
@@ -272,4 +273,30 @@ test("the plugin says it also tells which account a chat runs on, and answers to
   assert.match(described.summary, /chat/i);
   for (const alias of ["quota", "limits", "subscription"]) assert.ok(described.aliases.includes(alias), alias);
   assert.ok(described.aliases.length <= 20);
+});
+
+test("the operations that name a chat say so in chatArgs, and the key survives the daemon's parse", () => {
+  const described = describeRpc.output.parse(describeAccounts());
+  const withChat = described.operations.filter((op) => op.chatArgs !== undefined).map((op) => op.id);
+  assert.deepEqual(withChat, ["chat_account", "chat_account_fresh", "chat_move_check", "switch_chat"]);
+  for (const op of described.operations) {
+    for (const arg of op.chatArgs ?? []) {
+      assert.ok(Object.keys((op.input.properties as object | undefined) ?? {}).includes(arg), `${op.id} offers ${arg}`);
+    }
+  }
+});
+
+test("the many-chats read is a plain read with its filters offered, and the chat read says when the chat was active", () => {
+  const ops = Object.fromEntries(describeAccounts().operations.map((op) => [op.id, op]));
+  const chats = ops.chats_accounts;
+  assert.equal(chats.kind, "read");
+  assert.equal(chats.method, "accounts.chats");
+  assert.equal(chats.default, undefined, "the main read stays the accounts list");
+  assert.deepEqual(Object.keys(chats.input.properties as object).sort(), ["activeSince", "activeWithinHours", "limit", "states"]);
+  assert.equal(chats.input.required, undefined, "every filter may be left out");
+  assert.deepEqual(chats.outcome, { error: "error" });
+  assert.match(chats.description.slice(0, 300), /only working chats/);
+  assert.ok(ops.chat_account.output?.fields.includes("lastActivityAt"));
+  const shape = Object.keys((chatsRpc.output as unknown as { shape: object }).shape);
+  for (const field of chats.output?.fields ?? []) assert.ok(shape.includes(field), field);
 });
