@@ -251,12 +251,15 @@ In Paseo's settings, under **Accounts**:
 With [Paseo God Mode](https://github.com/devXpro/paseo-god-mode-plugin) 0.10 or newer, ChatGPT can
 read the accounts and their usage, have usage measured now, tell which account any chat really runs
 on, and move one chat or every chat to an account. The plugin describes this itself through
-`meta.describe` (`paseo.capabilities/1`); God Mode needs no change.
+`meta.describe` (`paseo.capabilities/1`). With God Mode 1.5 or newer a chat can be named by its
+title or the start of its id instead of its full id: the operations that take a chat list it in
+`chatArgs`, and God Mode resolves it before the call.
 
 | Operation | What it does |
 |---|---|
 | `accounts`, `accounts_fresh` | Every login with its 5-hour and weekly allowance, from the cache or measured now. |
-| `chat_account`, `chat_account_fresh` | For one chat, by its full id: the account it runs on (id, label, email, organisation, plan), what that rests on (`basis`: process, session, binding or none) and where the sources disagree (`note`), and that account's 5-hour and weekly windows: percent used and left, when each resets, and how old the numbers are (`usageAgeSeconds`, `usageStale`, `usageHeldSeconds` while the usage endpoint rate-limits). |
+| `chat_account`, `chat_account_fresh` | For one chat: when it was last active, the account it runs on (id, label, email, organisation, plan), what that rests on (`basis`: process, session, binding or none) and where the sources disagree (`note`), and that account's 5-hour and weekly windows: percent used and left, when each resets, and how old the numbers are (`usageAgeSeconds`, `usageStale`, `usageHeldSeconds` while the usage endpoint rate-limits). |
+| `chats_accounts` | The account of many chats in one call, newest activity first, each with when it was last active (`lastActivityAt`), the account and login, `basis`, and the percent left of both windows with their resets. By default only the working chats; `states` replaces that with any of `working`, `idle` (finished or stopped), `closed` and `error`, and with any but `working` the last 24 hours unless `activeWithinHours` or `activeSince` sets the window. `limit` rows (20, at most 50), `more` counts the rest. Usage comes from the cache, measured again only when stale; each account is read once per call, and an account that does not answer within 12 seconds is listed without numbers. |
 | `chat_move_check` | A dry run of a move that changes nothing: the chat, the account it is on, the account it would move to, and why it cannot (`unknown-chat`, `archived`, `provider-mismatch`, `unsupported-provider`, `unknown-account`, `not-logged-in`, `missing-directory`, `first-turn`). |
 | `switch_chat` | Moves one chat; a working one once its work is done. Confirmed first against the dry run, and reported with `from`, `to`, `interrupted` and `applied` (`verified`, `after-turn`, `next-open`, `pending`, `unverified`). |
 | `switch_all` | Moves every chat to an account and makes it the default. |

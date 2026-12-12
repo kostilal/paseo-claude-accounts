@@ -47,6 +47,9 @@ const operation = z.object({
   target: z
     .object({ read: z.string(), args: z.record(z.string(), z.string()), show: z.array(z.string()) })
     .optional(),
+  /** The arguments that name a chat. God Mode turns what the user said (a name, a start of an id)
+   *  into the chat's full id before the call; the handler still takes only a full id. */
+  chatArgs: z.array(z.string()).optional(),
 });
 
 export const capabilities = z.object({
@@ -95,6 +98,8 @@ export const chatRpc = defineRpc({
     project: z.string(),
     /** `running`: a turn is in progress. `idle`. `closed`: no session is open. "" for no chat. */
     turn: z.string(),
+    /** When the chat was last active, as Paseo's sidebar sorts it, ISO; "" when not known. */
+    lastActivityAt: z.string(),
     archived: z.boolean(),
     /** A profile's chat says the provider it extends: that is whose accounts it can move to. */
     provider: z.string(),
@@ -131,6 +136,73 @@ export const chatRpc = defineRpc({
 });
 
 export type ChatAccountAnswer = z.output<typeof chatRpc.output>;
+
+/** What a chat is doing, as `accounts.chats` filters and reports it. `working`: Paseo's running or
+ *  initializing. `idle`: a finished or stopped chat whose session is open. `closed`: no session. */
+export const CHAT_STATES = ["working", "idle", "closed", "error"] as const;
+export type ChatState = (typeof CHAT_STATES)[number];
+
+/** One chat of `accounts.chats`: flat, so each row reads out as one line. */
+const chatRow = z.object({
+  agentId: z.string(),
+  title: z.string(),
+  project: z.string(),
+  state: z.enum(CHAT_STATES),
+  provider: z.string(),
+  /** When the chat was last active, ISO, and how long ago. */
+  lastActivityAt: z.string(),
+  lastActivityAgo: z.string(),
+  /** As in `accounts.chat`. */
+  account: z.string(),
+  accountName: z.string(),
+  email: z.string(),
+  orgName: z.string(),
+  subscriptionType: z.string(),
+  basis: z.enum(["process", "session", "binding", "none"]),
+  note: z.string(),
+  usage: usageState.or(z.literal("not-measured")),
+  /** Percent left of each window, null when not known, and the time until it resets. */
+  fiveHourLeft: z.number().nullable(),
+  fiveHourResetsIn: z.string(),
+  sevenDayLeft: z.number().nullable(),
+  sevenDayResetsIn: z.string(),
+  usageAgeSeconds: z.number().nullable(),
+  usageStale: z.boolean(),
+});
+
+export type ChatRow = z.output<typeof chatRow>;
+
+/**
+ * The account of many chats at once, newest activity first, for "which accounts are my chats on".
+ * Only the chats a filter lets through are read: by default the working ones. A chat's account is
+ * told as `accounts.chat` tells it; each account's login and usage are read once per call, from
+ * the cache, and whatever is not in within the time budget is left unmeasured.
+ */
+export const chatsRpc = defineRpc({
+  name: "accounts.chats",
+  input: z.object({
+    states: z.array(z.enum(CHAT_STATES)).min(1).default(["working"]),
+    /** Only chats active within this many hours. */
+    activeWithinHours: z.number().min(0.25).max(720).optional(),
+    /** Only chats active at or after this time, ISO. */
+    activeSince: z.string().min(1).optional(),
+    limit: z.number().int().min(1).max(50).default(20),
+  }),
+  output: z.object({
+    chats: z.array(chatRow),
+    /** How many chats matched; `chats` holds the newest `limit` of them. */
+    total: z.number(),
+    /** How many matched beyond `limit`. */
+    more: z.number(),
+    /** The filter applied, in words. */
+    applied: z.string(),
+    /** Why nothing was read; "" when it was. */
+    error: z.string(),
+  }),
+});
+
+export type ChatsAnswer = z.output<typeof chatsRpc.output>;
+export type ChatsInput = z.output<typeof chatsRpc.input>;
 
 /**
  * A dry run of moving one chat to one account: what would be moved, where from and where to,
@@ -171,10 +243,14 @@ export interface AccountsOperation {
   confirmText?: string;
   outcome?: { error: string | string[] };
   target?: { read: string; args: Record<string, string>; show: string[] };
+  chatArgs?: string[];
 }
 
 const none = z.object({});
+// God Mode 1.5 reads chatArgs and tells the model a name works too; an older one shows only this.
 const agentId = z.string().min(1).describe("The chat's full id, not a short one");
+/** The argument God Mode turns from a chat's name into its full id. */
+const CHAT_ARGS = ["agentId"];
 const account = z.string().min(1).describe("switchTo of a row in accounts");
 
 // `hidden` is always empty now that nothing is discovered.
@@ -185,6 +261,7 @@ const CHAT_ACCOUNT_FIELDS = [
   "title",
   "project",
   "turn",
+  "lastActivityAt",
   "archived",
   "provider",
   "account",
@@ -240,6 +317,7 @@ export const OPERATIONS: AccountsOperation[] = [
     input: z.object({ agentId }),
     fields: CHAT_ACCOUNT_FIELDS,
     outcome: { error: "error" },
+    chatArgs: CHAT_ARGS,
   },
   {
     id: "chat_account_fresh",
@@ -252,6 +330,18 @@ export const OPERATIONS: AccountsOperation[] = [
     input: z.object({ agentId }),
     fields: CHAT_ACCOUNT_FIELDS,
     outcome: { error: "error" },
+    chatArgs: CHAT_ARGS,
+  },
+  {
+    id: "chats_accounts",
+    kind: "read",
+    contract: chatsRpc,
+    title: "Which accounts the chats run on",
+    description:
+      "The account of many chats in one call, newest activity first; by default only working chats. states replaces that: working, idle (finished or stopped), closed, error; any but working with no window means the last 24 h. activeWithinHours or activeSince (ISO) keeps chats active since then. limit: 20, at most 50; more: how many matched beyond it. Each row: lastActivityAt, account, email, subscriptionType, basis, note, fiveHourLeft and sevenDayLeft in percent with resetsIn, usageAgeSeconds. Usage is cached; stale numbers are measured again. One chat: chat_account.",
+    input: chatsRpc.input,
+    fields: ["chats", "total", "more", "applied", "error"],
+    outcome: { error: "error" },
   },
   {
     id: "chat_move_check",
@@ -263,6 +353,7 @@ export const OPERATIONS: AccountsOperation[] = [
     input: z.object({ agentId, account }),
     fields: ["title", "project", "turn", "current", "to", "code", "error"],
     outcome: { error: ["code", "error"] },
+    chatArgs: CHAT_ARGS,
   },
   {
     id: "switch_chat",
@@ -283,6 +374,7 @@ export const OPERATIONS: AccountsOperation[] = [
       args: { agentId: "agentId", account: "account" },
       show: ["title", "project", "current", "to", "turn"],
     },
+    chatArgs: CHAT_ARGS,
   },
   {
     id: "switch_all",
@@ -312,7 +404,7 @@ function render(): Capabilities {
     title: "Claude Accounts",
     summary:
       "The Claude and Codex accounts on this Mac and their allowance; which account a chat really runs on; moves one chat, or every chat, to another account.",
-    aliases: ["accounts", "claude accounts", "usage", "аккаунты", "лимиты", "quota", "limits", "subscription", "аккаунт чата", "подписка"],
+    aliases: ["accounts", "claude accounts", "usage", "аккаунты", "лимиты", "quota", "limits", "subscription", "аккаунт чата", "подписка", "аккаунты чатов", "на каком аккаунте"],
     operations: OPERATIONS.map((op) => ({
       id: op.id,
       kind: op.kind,
@@ -327,6 +419,7 @@ function render(): Capabilities {
       ...(op.confirmText ? { confirmText: op.confirmText } : {}),
       ...(op.outcome ? { outcome: op.outcome } : {}),
       ...(op.target ? { target: op.target } : {}),
+      ...(op.chatArgs ? { chatArgs: op.chatArgs } : {}),
     })),
   };
 }

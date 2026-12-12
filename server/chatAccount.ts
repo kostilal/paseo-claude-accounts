@@ -22,6 +22,9 @@ export interface ChatFacts {
   /** The provider session Paseo has recorded, or null before the chat ever started. */
   sessionId: string | null;
   createdAt: string | null;
+  /** When Paseo last saw the chat do anything (its `updatedAt`, what its sidebar sorts by), ISO;
+   *  "" when Paseo did not say. */
+  lastActivityAt?: string;
   /** The config directory the chat's profile pins, where it runs unless moved. */
   pinnedDir?: string | null;
 }
@@ -35,6 +38,7 @@ export interface ChatLookup {
     title: string | null;
     status: string;
     createdAt?: string;
+    updatedAt?: string;
     archivedAt?: string | null;
     activeTurn?: unknown;
     persistence?: { sessionId?: string | null } | null;
@@ -61,6 +65,7 @@ export function toChatFacts(found: ChatLookup | null, agentId: string): ChatFact
     archived: Boolean(agent.archivedAt),
     sessionId: agent.persistence?.sessionId ?? null,
     createdAt: agent.createdAt ?? null,
+    lastActivityAt: agent.updatedAt ?? "",
   };
 }
 
@@ -219,6 +224,7 @@ function blank(overrides: Partial<ChatAccountAnswer>): ChatAccountAnswer {
     title: "",
     project: "",
     turn: "",
+    lastActivityAt: "",
     archived: false,
     provider: "",
     account: "",
@@ -248,6 +254,7 @@ export async function readChatAccount(input: { agentId: string; force: boolean }
     title: chat.title,
     project: chat.project,
     turn: turnOf(chat),
+    lastActivityAt: chat.lastActivityAt ?? "",
     archived: chat.archived,
     provider: chat.provider,
     bound: resolved.bound,

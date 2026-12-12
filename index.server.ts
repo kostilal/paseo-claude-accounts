@@ -46,8 +46,9 @@ import type { Identity } from "./shared/parse.ts";
 import { judgeApplied } from "./server/applied.ts";
 import { createApiKeyCheck } from "./server/apiKey.ts";
 import { bounded } from "./server/bounded.ts";
-import { chatRpc, describeAccounts, describeRpc, moveCheckRpc } from "./server/capabilities.ts";
+import { chatRpc, chatsRpc, describeAccounts, describeRpc, moveCheckRpc } from "./server/capabilities.ts";
 import { type ChatFacts, chatFactsOf, readChatAccount, resolveChatAccount } from "./server/chatAccount.ts";
+import { readChatsAccounts } from "./server/chatsAccounts.ts";
 import { checkDefault, defaultOptions } from "./server/defaults.ts";
 import { createFamilies } from "./server/families.ts";
 import { allConfigDirs, createDiscovery, defaultDir, displayName, jobDirFor, toView } from "./server/discover.ts";
@@ -696,6 +697,25 @@ export default function contribute(server: PluginServerContext) {
       chat: (agentId) => chatLookup(paseo, agentId),
       identity: (account) => identityOf(account, input.force),
       limits: limitsOf,
+    }),
+  );
+  server.handle(chatsRpc, (input, { paseo }) =>
+    readChatsAccounts(input, {
+      ...resolveDeps,
+      list: async (statuses, cursor, limit) => {
+        const page = await paseo.agents.list({
+          filter: { statuses: statuses as ("running" | "initializing" | "idle" | "closed" | "error")[], includeArchived: false },
+          sort: [{ key: "updated_at", direction: "desc" }],
+          page: cursor === null ? { limit } : { limit, cursor },
+        });
+        return {
+          entries: page.entries,
+          nextCursor: page.pageInfo.hasMore ? (page.pageInfo.nextCursor ?? null) : null,
+        };
+      },
+      family: (provider) => families.of(paseo, provider),
+      identity: (account) => identityOf(account),
+      limits: (account) => limitsOf(account, false),
     }),
   );
   server.handle(moveCheckRpc, (input, { paseo }) =>
