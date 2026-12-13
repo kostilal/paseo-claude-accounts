@@ -141,6 +141,9 @@ export interface Strings {
   refuseAskedUnknown: string;
   refuseAskedMissingDir: string;
   refuseAutoNone: string;
+  /** `{label}` is the profile's name, `{dir}` its config directory, `{command}` the command that
+   *  logs that directory in. */
+  refuseProfileLoggedOut: string;
   /** The composer's "+" menu entry and its picker. */
   attachTitle: string;
   attachPickerTitle: string;
@@ -394,6 +397,7 @@ const en: Strings = {
   refuseAskedUnknown: "This chat was started with PASEO_CLAUDE_ACCOUNT={label}, and there is no such Claude account. Use the account's id as the Accounts screen names it (anna for anna@example.com), or @auto.",
   refuseAskedMissingDir: "This chat was started with PASEO_CLAUDE_ACCOUNT={label}, but that account's folder is gone. Log in to it again on the Accounts screen, or start the chat without it.",
   refuseAutoNone: "This chat has no Claude account: Auto found no logged-in account to pick. Log in on the Accounts screen.",
+  refuseProfileLoggedOut: "The profile {label} runs on the login of {dir}, and that login has ended. The plugin knows no other Claude account logged in as the same person in the same organisation, so the chat was not started on somebody else's. Log the folder in again with {command} in a terminal, or start the chat as Claude rather than {label} to choose its account.",
   attachTitle: "Claude account",
   attachPickerTitle: "Start this chat on",
   attachSearch: "Search accounts",
@@ -646,6 +650,7 @@ const ru: Strings = {
   refuseAskedUnknown: "Этот чат запущен с PASEO_CLAUDE_ACCOUNT={label}, а такого аккаунта Claude нет. Укажи id аккаунта, как его называет экран аккаунтов (anna для anna@example.com), или @auto.",
   refuseAskedMissingDir: "Этот чат запущен с PASEO_CLAUDE_ACCOUNT={label}, но папки этого аккаунта больше нет. Войди в него снова на экране аккаунтов или запусти чат без этой переменной.",
   refuseAutoNone: "У этого чата нет аккаунта Claude: Авто не нашёл ни одного аккаунта со входом. Войди на экране аккаунтов.",
+  refuseProfileLoggedOut: "Профиль {label} работает на входе папки {dir}, а этот вход закончился. Плагин не знает другого аккаунта Claude, вошедшего как тот же человек в той же организации, поэтому чат не запущен на чужом. Войди в эту папку снова командой {command} в терминале или запусти чат как Claude, а не {label}, чтобы выбрать ему аккаунт.",
   attachTitle: "Аккаунт Claude",
   attachPickerTitle: "Начать этот чат на",
   attachSearch: "Поиск аккаунтов",
@@ -898,6 +903,7 @@ const uk: Strings = {
   refuseAskedUnknown: "Цей чат запущено з PASEO_CLAUDE_ACCOUNT={label}, а такого акаунта Claude немає. Вкажи id акаунта, як його називає екран акаунтів (anna для anna@example.com), або @auto.",
   refuseAskedMissingDir: "Цей чат запущено з PASEO_CLAUDE_ACCOUNT={label}, але теки цього акаунта більше немає. Увійди в нього знову на екрані акаунтів або запусти чат без цієї змінної.",
   refuseAutoNone: "Цей чат не має акаунта Claude: Авто не знайшов жодного акаунта зі входом. Увійди на екрані акаунтів.",
+  refuseProfileLoggedOut: "Профіль {label} працює на вході теки {dir}, а цей вхід закінчився. Плагін не знає іншого акаунта Claude, що увійшов як та сама людина в тій самій організації, тому чат не запущено на чужому. Увійди в цю теку знову командою {command} у терміналі або запусти чат як Claude, а не {label}, щоб обрати йому акаунт.",
   attachTitle: "Акаунт Claude",
   attachPickerTitle: "Почати цей чат на",
   attachSearch: "Пошук акаунтів",

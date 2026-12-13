@@ -758,11 +758,12 @@ export default function contribute(server: PluginServerContext) {
       family: (provider) => families.of(paseo, provider),
       oneAccountPerWorkspace: async () => (await prefs()).oneAccountPerWorkspace,
       // Bounded like a pick: an answer that takes longer is "could not be told".
-      loggedIn: (home) =>
+      loggedIn: (home, fresh = false) =>
         Promise.race([
-          discovery.identify(home).then((who) => who.loggedIn, () => null),
+          discovery.identify(home, fresh).then((who) => who.loggedIn, () => null),
           new Promise<null>((resolve) => setTimeout(() => resolve(null), AUTO_READ_MS).unref?.()),
         ]),
+      inheritedEnv: () => process.env,
       refusalText: (code: RefusalCode, values) => refusalText(strings, code, values),
       log,
     });

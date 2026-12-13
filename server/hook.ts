@@ -3,11 +3,12 @@ import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { askedAccount } from "../shared/attach.ts";
 import type { RefusalCode } from "../shared/defaults.ts";
 import { canonical } from "../shared/path.ts";
-import { PROVIDERS, type ProviderFamily, envFor, familyOf, isProviderId } from "../shared/providers.ts";
+import { OWN_AUTH_VARS, PROVIDERS, type ProviderFamily, envFor, familyOf, isProviderId } from "../shared/providers.ts";
 import {
   AUTO,
   type Account,
   type Registry,
+  type RememberedLogin,
   accountById,
   applyBinding,
   bindWorkspace,
@@ -44,8 +45,12 @@ export interface HookDeps {
    *  written. Absent: a plain read, then write. */
   update?(change: (registry: Registry) => Registry): Promise<Registry>;
   /** Whether a config directory is logged in; null when it could not be told. Absent: assumed
-   *  logged in. A workspace account that is not is passed over. */
-  loggedIn?(home: string): Promise<boolean | null>;
+   *  logged in. A workspace account that is not is passed over, and a profile's directory that
+   *  is not has its chat opened on another directory of the same login, or refused. */
+  loggedIn?(home: string, fresh?: boolean): Promise<boolean | null>;
+  /** The environment the daemon itself runs with, which a chat may inherit beyond `env`. Only
+   *  read for variables that bring a login of their own. Absent: none. */
+  inheritedEnv?(): Record<string, string | undefined>;
   /** Whether Auto's first pick in a workspace holds for the workspace's later chats (the
    *  "one account per task" setting). Absent: yes. */
   oneAccountPerWorkspace?(): Promise<boolean>;
@@ -53,7 +58,7 @@ export interface HookDeps {
    *  `providerFamilies`), or null. Absent: such chats are left alone. */
   family?(provider: string): Promise<ProviderFamily | null>;
   /** The message a refused chat shows. */
-  refusalText?(code: RefusalCode, values: { label?: string }): string;
+  refusalText?(code: RefusalCode, values: { label?: string; dir?: string; command?: string }): string;
   log?(line: string): void;
 }
 
@@ -117,8 +122,9 @@ export async function directoryExists(path: string): Promise<boolean> {
  *
  *  A Codex chat keeps its conversation in its account's folder, so an existing one never moves:
  *  only a new Codex chat is placed. A profile may run on anything, whatever its env says, so
- *  its chat is never refused. Anything else that cannot apply is a no-op: a session on the wrong
- *  account is a nuisance, one that cannot start is worse. */
+ *  its chat is refused only when its own directory is known to be logged out and nothing else
+ *  can log it in (see `profileChatEnv`). Anything else that cannot apply is a no-op: a session
+ *  on the wrong account is a nuisance, one that cannot start is worse. */
 export async function sessionEnv(
   request: SessionRequest,
   deps: HookDeps,
@@ -143,14 +149,14 @@ export async function sessionEnv(
     }
     if (keepsHistory && !isNew) return undefined;
     if (resolved.configDir !== null) {
-      return isNew ? await profileChatEnv(registry, provider, resolved.configDir, request, deps) : undefined;
+      return isNew ? await profileChatEnv(registry, provider, { ...resolved, configDir: resolved.configDir }, request, deps) : undefined;
     }
     if (!isNew && request.purpose === "history") return undefined;
     if (bound !== null) log(`accounts: ${request.agentId} is bound to ${bound.id}, whose folder is gone; placing it again`);
     return await newChatEnv(registry, provider, request, deps);
   } catch (error) {
     if (error instanceof SessionRefused) {
-      if (!isProviderId(request.provider)) {
+      if (!isProviderId(request.provider) && error.code !== "profile-logged-out") {
         log(`accounts: leaving the profile chat ${request.agentId} alone (${error.code})`);
         return undefined;
       }
@@ -166,23 +172,143 @@ export async function sessionEnv(
 /** A new chat of a profile that pins its own config directory ("Claude (Work)" with
  *  `CLAUDE_CONFIG_DIR=~/.claude-work`). Choosing the profile chose its login, so the chat opens
  *  on the account registered for that directory and is bound to it, so the pill names it; an
- *  account its environment asks for still wins. With neither, the chat opens the profile's way. */
+ *  account its environment asks for still wins. With neither, the chat opens the profile's way.
+ *
+ *  A directory known to be logged out would fail the chat's first turn. Its chat opens instead on
+ *  another registered directory logged in as the same person in the same organisation, bound to
+ *  that account, with the profile's directory still holding its settings and transcript. With no
+ *  such directory the chat is refused, unless something the plugin cannot see may log it in (a
+ *  command of the profile's own, a key in the environment). Whenever a login could not be told,
+ *  the chat opens as it would have without this check. */
 async function profileChatEnv(
   registry: Registry,
   provider: string,
-  configDir: string,
+  profile: ProviderFamily & { configDir: string },
   request: SessionRequest,
   deps: HookDeps,
 ): Promise<Record<string, string> | undefined> {
   const asked = request.env[ACCOUNT_VAR]?.trim() ?? "";
   if (asked !== "") return await newChatEnv(registry, provider, request, deps);
-  const dir = canonical(configDir);
+  const log = deps.log ?? ((line: string) => console.error(line));
+  const dir = canonical(profile.configDir);
   const own = registry.accounts.find((account) => account.provider === provider && canonical(account.home) === dir) ?? null;
-  if (own === null) return undefined;
-  const env = await accountEnv(own, provider, request, deps);
-  if (env === undefined) return undefined;
-  await bindNewChat(own, provider, request, deps, { mode: "plain", seen: registry.agents[request.agentId] });
-  return env;
+  const ownEnv = async (): Promise<Record<string, string> | undefined> => {
+    if (own === null) return undefined;
+    const env = await accountEnv(own, provider, request, deps);
+    if (env === undefined) return undefined;
+    await bindNewChat(own, provider, request, deps, { mode: "plain", seen: registry.agents[request.agentId] });
+    return env;
+  };
+  // The check reads the directory's own Keychain item. A profile that names another store, a path
+  // that is not absolute, or a directory that is not there is not what the check would read; nor
+  // is an unregistered default directory, whose chat reads the item its path hashes to rather than
+  // the bare one the check reads (see `claudeEnv`).
+  const credVar = isProviderId(provider) ? PROVIDERS[provider].credVar : "";
+  const inherited = deps.inheritedEnv?.() ?? {};
+  if (
+    !dir.startsWith("/") ||
+    Object.hasOwn(request.env, credVar) ||
+    Object.hasOwn(inherited, credVar) ||
+    (own === null && dir === canonical(deps.defaultDir())) ||
+    !(await deps.directoryExists(dir))
+  ) {
+    return await ownEnv();
+  }
+  if ((await loggedInNow(dir, deps)) !== false) return await ownEnv();
+
+  const login = loginOfDirectory(registry, provider, dir);
+  const twin = login === null ? ({ state: "none" } as const) : await sameLoginElsewhere(registry, provider, dir, login, deps);
+  if (twin.state === "unknown") {
+    log(`accounts: ${request.agentId} of ${request.provider}: ${dir} is logged out, and whether another directory holds its login could not be told; opening it as it is`);
+    return await ownEnv();
+  }
+  if (twin.state === "found") {
+    const env = await accountEnv(twin.account, provider, request, deps);
+    if (env !== undefined) {
+      const landed = await bindNewChat(twin.account, provider, request, deps, { mode: "plain", seen: registry.agents[request.agentId] });
+      log(`accounts: ${request.agentId} of ${request.provider} opens on ${landed.id}: ${dir} is logged out`);
+      return landed.id === twin.account.id ? env : ((await accountEnv(landed, provider, request, deps)) ?? env);
+    }
+  }
+  if (profile.ownCommand === true || bringsOwnLogin(request.env) || bringsOwnLogin(inherited)) {
+    log(`accounts: ${request.agentId} of ${request.provider}: ${dir} is logged out, but the profile may log in its own way; opening it as it is`);
+    return await ownEnv();
+  }
+  const values = { label: profile.label ?? request.provider, dir, command: loginCommand(dir, deps.defaultDir()) };
+  throw new SessionRefused(
+    "profile-logged-out",
+    deps.refusalText?.("profile-logged-out", values) ?? `the login of ${dir} has ended (profile-logged-out)`,
+  );
+}
+
+/** Whether a directory is logged in, a remembered "no" asked once more: one logged in a moment
+ *  ago must not be refused. Null when it could not be told. */
+async function loggedInNow(dir: string, deps: HookDeps): Promise<boolean | null> {
+  const ask = async (fresh: boolean) => (deps.loggedIn === undefined ? true : await deps.loggedIn(dir, fresh).catch(() => null));
+  const cached = await ask(false);
+  return cached === false ? await ask(true) : cached;
+}
+
+/** The terminal command that logs `dir` in. The default directory's login is the Keychain item
+ *  Claude Code reads with no `CLAUDE_CONFIG_DIR` set (see `envFor`), so it is named by none. */
+export function loginCommand(dir: string, defaultDir: string): string {
+  if (canonical(dir) === canonical(defaultDir)) return "claude auth login";
+  const quoted = /^[\w./-]+$/.test(dir) ? dir : `'${dir.replaceAll("'", `'\\''`)}'`;
+  return `CLAUDE_CONFIG_DIR=${quoted} claude auth login`;
+}
+
+/** Whether an environment carries a key, token or endpoint that a chat runs on instead of its
+ *  directory's login. */
+function bringsOwnLogin(env: Record<string, string | undefined>): boolean {
+  return OWN_AUTH_VARS.some((name) => (env[name] ?? "") !== "");
+}
+
+/** Whose login a directory held, as the plugin remembered it from Anthropic's answer to the
+ *  directory's own token: the account registered there, else an account that signed in again
+ *  elsewhere and left it behind. Null when neither is known. Not the directory's `.claude.json`:
+ *  Claude Code rewrites it to whatever login a chat in the directory last ran on. */
+function loginOfDirectory(registry: Registry, provider: string, dir: string): RememberedLogin | null {
+  const accounts = registry.accounts.filter((account) => account.provider === provider);
+  const own = accounts.find((account) => canonical(account.home) === dir);
+  if (own !== undefined) return own.login ?? null;
+  const left = accounts.find((account) => (account.formerHomes ?? []).some((home) => canonical(home) === dir));
+  return left?.login ?? null;
+}
+
+/** One person in one organisation. Unlike `sameLogin` in logins.ts, an organisation that is not
+ *  known on either side matches nothing, and an id on one side only is not taken for the other's
+ *  name: a chat is never moved onto a login that may be another organisation's allowance. */
+function sameAccountLogin(a: RememberedLogin, b: RememberedLogin): boolean {
+  if (a.email === "" || a.email.toLowerCase() !== b.email.toLowerCase()) return false;
+  if (a.orgId || b.orgId) return Boolean(a.orgId) && a.orgId === b.orgId;
+  return a.orgName !== "" && a.orgName === b.orgName;
+}
+
+/** A registered directory other than `dir` that is logged in now with the same login, in
+ *  registry order. `unknown` when none is but one that may be could not be told. */
+async function sameLoginElsewhere(
+  registry: Registry,
+  provider: string,
+  dir: string,
+  login: RememberedLogin,
+  deps: HookDeps,
+): Promise<{ state: "found"; account: Account } | { state: "unknown" } | { state: "none" }> {
+  const candidates = registry.accounts.filter(
+    (account) =>
+      account.provider === provider &&
+      canonical(account.home) !== dir &&
+      account.login !== undefined &&
+      sameAccountLogin(account.login, login),
+  );
+  const answers = await Promise.all(
+    candidates.map(async (account) => {
+      if (!(await deps.directoryExists(account.home))) return false;
+      return await loggedInNow(account.home, deps);
+    }),
+  );
+  const index = answers.indexOf(true);
+  if (index >= 0) return { state: "found", account: candidates[index]! };
+  return answers.includes(null) ? { state: "unknown" } : { state: "none" };
 }
 
 /** An unbound chat, in this order: the account its environment asks for, the workspace's
@@ -208,7 +334,7 @@ async function newChatEnv(
     else await deps.writeRegistry(clear(await deps.readRegistry()));
   }
   const isNew = request.reason === "create";
-  const refuse = (code: RefusalCode, values: { label?: string }) =>
+  const refuse = (code: RefusalCode, values: { label?: string; dir?: string }) =>
     new SessionRefused(code, deps.refusalText?.(code, values) ?? `no account for this chat (${code})`);
   const log = deps.log ?? ((line: string) => console.error(line));
   /** What the hook saw bound when it started: a binding written meanwhile (a switch) wins. */

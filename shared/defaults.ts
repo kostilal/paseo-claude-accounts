@@ -25,7 +25,9 @@ export type RefusalCode =
   /** `PASEO_CLAUDE_ACCOUNT` names an account that is not in the list (or is another provider's). */
   | "asked-unknown"
   /** `PASEO_CLAUDE_ACCOUNT` names an account whose directory is gone. */
-  | "asked-missing-directory";
+  | "asked-missing-directory"
+  /** A profile's directory is logged out and no other directory holds the same login. */
+  | "profile-logged-out";
 
 export const defaultOption = z.object({
   id: z.string(),
@@ -63,9 +65,14 @@ export const setDefaultRpc = defineRpc({
   }),
 });
 
-/** The sentence a refused chat, or the settings banner, shows. `{label}` and `{dir}` are
- *  the account's label and the chat's own config directory. */
-export function refusalText(strings: Strings, code: RefusalCode, values: { label?: string } = {}): string {
+/** The sentence a refused chat, or the settings banner, shows. `{label}` is the account's label (a
+ *  profile's name for `profile-logged-out`), `{dir}` the chat's own config directory, `{command}`
+ *  the terminal command that logs that directory in. */
+export function refusalText(
+  strings: Strings,
+  code: RefusalCode,
+  values: { label?: string; dir?: string; command?: string } = {},
+): string {
   const template = {
     "unknown-account": strings.refuseDefaultGone,
     "missing-directory": strings.refuseDefaultMissingDir,
@@ -74,6 +81,10 @@ export function refusalText(strings: Strings, code: RefusalCode, values: { label
     "auto-none": strings.refuseAutoNone,
     "asked-unknown": strings.refuseAskedUnknown,
     "asked-missing-directory": strings.refuseAskedMissingDir,
+    "profile-logged-out": strings.refuseProfileLoggedOut,
   }[code];
-  return template.replace("{label}", values.label ?? "");
+  return template
+    .replaceAll("{label}", values.label ?? "")
+    .replaceAll("{dir}", values.dir ?? "")
+    .replaceAll("{command}", values.command ?? "");
 }
