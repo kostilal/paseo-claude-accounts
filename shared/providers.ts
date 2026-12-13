@@ -67,7 +67,7 @@ export const OVERRIDING_VARS = [
 
 /** What makes a profile run on something other than a directory's login: those, a token of its
  *  own, which wins over that login, or an endpoint of its own. */
-const OWN_AUTH_VARS: readonly string[] = [...OVERRIDING_VARS, "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"];
+export const OWN_AUTH_VARS: readonly string[] = [...OVERRIDING_VARS, "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"];
 
 const envOf = (entry: unknown): Record<string, unknown> => {
   const env = (entry as { env?: unknown } | null | undefined)?.env;
@@ -80,6 +80,21 @@ const envOf = (entry: unknown): Record<string, unknown> => {
 export interface ProviderFamily {
   family: ProviderId;
   configDir: string | null;
+  /** The profile's name as Paseo shows it, when it has one. */
+  label?: string;
+  /** Set when the profile, or the provider it extends, runs a command of its own instead of the
+   *  stock CLI: a wrapper may bring a key of its own, so the directory's login may not be what
+   *  the chat runs on. */
+  ownCommand?: true;
+}
+
+/** Whether a provider entry replaces or extends the CLI it runs: a profile's `command` is an
+ *  argv, a built-in provider's is `{ mode }`, where only "default" is the stock CLI. */
+function runsOwnCommand(entry: unknown): boolean {
+  const command = (entry as { command?: unknown } | null | undefined)?.command;
+  if (Array.isArray(command)) return command.length > 0;
+  if (typeof command !== "object" || command === null) return false;
+  return (command as { mode?: unknown }).mode !== "default";
 }
 
 /**
@@ -88,9 +103,10 @@ export interface ProviderFamily {
  * `agents` as in the config file. Such a profile runs the same CLI, so its chats switch accounts
  * like the provider's own; its `env` reaches the session under whatever the session-open hook
  * sets. A profile on an API key, a cloud provider or a gateway runs on no login, so it has no
- * account to switch and is left out. This only decides who gets a pill: a wrapper command or a file
- * descriptor can still set a key unseen, so the list can never prove a profile runs on a login, and
- * nothing that stops a chat may rest on it. No `node:` imports, since this is bundled into the
+ * account to switch and is left out. A wrapper command or a file descriptor can still set a key
+ * unseen, so the list can never prove a profile runs on a login: the one refusal that uses it
+ * (a profile whose directory is logged out, see server/hook.ts) also needs the stock CLI and no
+ * such variable anywhere in the chat's environment. No `node:` imports, since this is bundled into the
  * client.
  */
 export function providerFamilies(config: { providers?: unknown } | null | undefined): Record<string, ProviderFamily> {
@@ -105,7 +121,15 @@ export function providerFamilies(config: { providers?: unknown } | null | undefi
     const env = { ...envOf((providers as Record<string, unknown>)[entry.extends]), ...envOf(entry) };
     if (OWN_AUTH_VARS.some((name) => typeof env[name] === "string" && env[name] !== "")) continue;
     const dir = env[PROVIDERS[entry.extends].configVar];
-    found[id] = { family: entry.extends, configDir: typeof dir === "string" && dir !== "" ? dir : null };
+    const ownCommand = runsOwnCommand(entry) || runsOwnCommand((providers as Record<string, unknown>)[entry.extends]);
+    found[id] = {
+      family: entry.extends,
+      configDir: typeof dir === "string" && dir !== "" ? dir : null,
+      ...(typeof (entry as { label?: unknown }).label === "string" && (entry as { label: string }).label !== ""
+        ? { label: (entry as { label: string }).label }
+        : {}),
+      ...(ownCommand ? { ownCommand: true as const } : {}),
+    };
   }
   return found;
 }

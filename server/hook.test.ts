@@ -5,7 +5,7 @@ import { AUTO } from "../shared/registry.ts";
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionRefused, type SessionRequest, directoryExists, sessionEnv, withAskedAccount } from "./hook.ts";
+import { SessionRefused, type SessionRequest, directoryExists, loginCommand, sessionEnv, withAskedAccount } from "./hook.ts";
 
 /** A default directory none of the test accounts live in, so a credential value is the account's
  *  path rather than the empty string that selects the default item. */
@@ -599,7 +599,7 @@ test("the environment's account wins over the profile's directory", async () => 
   assert.equal(stored().agents.ag1, "default");
 });
 
-test("a profile's chat is never refused: it may run on something no variable shows", async () => {
+test("a profile's chat is not refused for the account choices of Claude's own chats", async () => {
   const quiet = { log: () => {} };
   const create = (env: Record<string, string> = {}) => request({ provider: "claude-work", reason: "create", env });
   const noPin = async () => ({ family: "claude" as const, configDir: null });
@@ -754,4 +754,234 @@ test("only a folder that is not there counts as gone; one that cannot be read do
     await chmod(locked, 0o700);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// A profile whose own directory's login has ended: Claude Code would fail the chat's first turn.
+
+const team = { email: "dev@example.com", orgName: "Example Co", orgId: "org-example" };
+/** The profile's directory, registered, and the login it held when it was last seen. */
+const deadWork = { ...workDir, login: team };
+/** Another directory signed in to the same person in the same organisation. */
+const twin = { id: "twin", label: "Twin", provider: "claude" as const, home: "/Users/me/.claude-twin", login: team };
+
+function deadProfile(
+  accounts: Registry["accounts"],
+  alive: Record<string, boolean | null>,
+  overrides: Partial<Deps> = {},
+) {
+  const lines: string[] = [];
+  const fake = profiled({ accounts: [personal, ...accounts] });
+  const d: Deps = {
+    ...fake.deps,
+    // A directory left out is logged in; null is "could not be told".
+    loggedIn: async (home) => {
+      const key = home.replace(/\/+$/, "");
+      return Object.hasOwn(alive, key) ? alive[key]! : true;
+    },
+    refusalText: (code, values) => `${code}: ${values.label} ${values.dir}`,
+    log: (line) => lines.push(line),
+    ...overrides,
+  };
+  return { deps: d, stored: fake.stored, lines };
+}
+
+const createWork = (env: Record<string, string> = { PATH: "/usr/bin" }) =>
+  request({ provider: "claude-work", reason: "create", env });
+
+test("a profile whose directory is logged in opens on it, as before", async () => {
+  const { deps: d, stored } = deadProfile([deadWork, twin], { [workDir.home]: true });
+  const env = await sessionEnv(createWork(), d);
+  assert.equal(env?.CLAUDE_SECURESTORAGE_CONFIG_DIR, workDir.home);
+  assert.equal(stored().agents.ag1, "work");
+});
+
+test("a profile whose directory is logged out opens on another directory of the same login, bound to it", async () => {
+  const { deps: d, stored, lines } = deadProfile([deadWork, twin], { [workDir.home]: false, [twin.home]: true });
+  const env = await sessionEnv(createWork(), d);
+  // Only the login moves: the profile's own CLAUDE_CONFIG_DIR (settings, transcript) is left as it is.
+  assert.deepEqual(env, { PATH: "/usr/bin", CLAUDE_SECURESTORAGE_CONFIG_DIR: twin.home });
+  assert.equal(stored().agents.ag1, "twin", "the pill names the account the chat really runs on");
+  assert.match(lines.join("\n"), /ag1 of claude-work opens on twin: \/Users\/me\/\.claude-work is logged out/);
+});
+
+test("a directory an account signed in again away from still finds that account's new directory", async () => {
+  const moved = { ...twin, formerHomes: [workDir.home] };
+  const { deps: d, stored } = deadProfile([moved], { [workDir.home]: false, [twin.home]: true });
+  const env = await sessionEnv(createWork(), d);
+  assert.equal(env?.CLAUDE_SECURESTORAGE_CONFIG_DIR, twin.home);
+  assert.equal(stored().agents.ag1, "twin");
+});
+
+test("a logged-out profile with no other directory of its login is refused before its first turn, and not bound", async () => {
+  const { deps: d, stored } = deadProfile([deadWork, twin], { [workDir.home]: false, [twin.home]: false });
+  const refused = await refusal(sessionEnv(createWork(), d));
+  assert.equal(refused.code, "profile-logged-out");
+  assert.equal(refused.message, "profile-logged-out: claude-work /Users/me/.claude-work");
+  assert.equal(stored().agents.ag1, undefined);
+});
+
+test("the same address in another organisation is never taken for the profile's login", async () => {
+  const otherOrg = { ...twin, login: { ...team, orgName: "Other Co", orgId: "org-other" } };
+  const sameNameOtherId = { ...twin, id: "renamed", home: "/Users/me/.claude-renamed", login: { ...team, orgId: "org-other" } };
+  const { deps: d, stored } = deadProfile([deadWork, otherOrg, sameNameOtherId], {
+    [workDir.home]: false,
+    [otherOrg.home]: true,
+    [sameNameOtherId.home]: true,
+  });
+  assert.equal((await refusal(sessionEnv(createWork(), d))).code, "profile-logged-out");
+  assert.equal(stored().agents.ag1, undefined);
+});
+
+test("a login whose organisation is not known matches nothing", async () => {
+  const blank = { email: team.email, orgName: "" };
+  const unknownOrg = { ...twin, login: blank };
+  const { deps: d } = deadProfile([{ ...deadWork, login: blank }, unknownOrg], { [workDir.home]: false, [twin.home]: true });
+  assert.equal((await refusal(sessionEnv(createWork(), d))).code, "profile-logged-out");
+});
+
+test("a logged-out directory whose own login was never seen is refused, whatever other directories hold", async () => {
+  // Unregistered: its .claude.json names whichever login a chat there last ran on, not its own.
+  const { deps: d } = deadProfile([twin], { [workDir.home]: false, [twin.home]: true });
+  assert.equal((await refusal(sessionEnv(createWork(), d))).code, "profile-logged-out");
+});
+
+test("a profile that may log in its own way is not refused for its directory's login", async () => {
+  const dead = { [workDir.home]: false };
+  const wrapped = deadProfile([deadWork], dead, {
+    family: async () => ({ family: "claude", configDir: workDir.home, ownCommand: true }),
+  });
+  const env = await sessionEnv(createWork(), wrapped.deps);
+  assert.equal(env?.CLAUDE_SECURESTORAGE_CONFIG_DIR, workDir.home, "opened as before: on the registered directory");
+  assert.equal(wrapped.stored().agents.ag1, "work");
+
+  const keyed = deadProfile([], dead);
+  assert.equal(await sessionEnv(createWork({ PATH: "/usr/bin", ANTHROPIC_API_KEY: "k" }), keyed.deps), undefined);
+
+  const inherited = deadProfile([], dead, { inheritedEnv: () => ({ CLAUDE_CODE_OAUTH_TOKEN: "t" }) });
+  assert.equal(await sessionEnv(createWork(), inherited.deps), undefined);
+});
+
+test("when a login cannot be told, the profile's chat opens as before and is never refused", async () => {
+  const unknownOwn = deadProfile([deadWork, twin], { [workDir.home]: null, [twin.home]: true });
+  assert.equal((await sessionEnv(createWork(), unknownOwn.deps))?.CLAUDE_SECURESTORAGE_CONFIG_DIR, workDir.home);
+  assert.equal(unknownOwn.stored().agents.ag1, "work");
+
+  const failing = deadProfile([deadWork], {}, { loggedIn: async () => Promise.reject(new Error("keychain locked")) });
+  assert.equal((await sessionEnv(createWork(), failing.deps))?.CLAUDE_SECURESTORAGE_CONFIG_DIR, workDir.home);
+
+  const unknownTwin = deadProfile([deadWork, twin], { [workDir.home]: false, [twin.home]: null });
+  assert.equal((await sessionEnv(createWork(), unknownTwin.deps))?.CLAUDE_SECURESTORAGE_CONFIG_DIR, workDir.home);
+  assert.equal(unknownTwin.stored().agents.ag1, "work");
+  assert.match(unknownTwin.lines.join("\n"), /could not be told; opening it as it is/);
+
+  const unregistered = deadProfile([], { [workDir.home]: null });
+  assert.equal(await sessionEnv(createWork(), unregistered.deps), undefined);
+});
+
+test("a live directory of the login is preferred over one that cannot be told", async () => {
+  const slow = { ...twin, id: "slow", home: "/Users/me/.claude-slow" };
+  const { deps: d, stored } = deadProfile([deadWork, slow, twin], { [workDir.home]: false, [slow.home]: null, [twin.home]: true });
+  assert.equal((await sessionEnv(createWork(), d))?.CLAUDE_SECURESTORAGE_CONFIG_DIR, twin.home);
+  assert.equal(stored().agents.ag1, "twin");
+});
+
+test("an existing profile chat is not checked: only a new one is placed", async () => {
+  const { deps: d } = deadProfile([deadWork, twin], { [workDir.home]: false, [twin.home]: true });
+  assert.equal(await sessionEnv(request({ provider: "claude-work", reason: "resume" }), d), undefined);
+});
+
+test("a profile that names its own login store is not judged by its directory's login", async () => {
+  const unregistered = deadProfile([], { [workDir.home]: false });
+  const named = createWork({ PATH: "/usr/bin", CLAUDE_SECURESTORAGE_CONFIG_DIR: "" });
+  assert.equal(await sessionEnv(named, unregistered.deps), undefined, "opened as before, on the store it names");
+  const inherited = deadProfile([], { [workDir.home]: false }, { inheritedEnv: () => ({ CLAUDE_SECURESTORAGE_CONFIG_DIR: "/Users/me/.claude-x" }) });
+  assert.equal(await sessionEnv(createWork(), inherited.deps), undefined);
+});
+
+test("a profile directory that is not an absolute path, or is not there, is not checked", async () => {
+  const relative = deadProfile([], { "~/.claude-work": false }, {
+    family: async () => ({ family: "claude", configDir: "~/.claude-work" }),
+  });
+  assert.equal(await sessionEnv(createWork(), relative.deps), undefined);
+  const missing = deadProfile([], { [workDir.home]: false }, { directoryExists: async (path) => path !== workDir.home });
+  assert.equal(await sessionEnv(createWork(), missing.deps), undefined);
+});
+
+test("a remembered \"logged out\" is asked once more, so a folder just logged in again is not refused", async () => {
+  const asked: boolean[] = [];
+  const { deps: d, stored } = deadProfile([deadWork], {}, {
+    loggedIn: async (_home, fresh) => {
+      asked.push(fresh === true);
+      return fresh === true;
+    },
+  });
+  assert.equal((await sessionEnv(createWork(), d))?.CLAUDE_SECURESTORAGE_CONFIG_DIR, workDir.home);
+  assert.deepEqual(asked, [false, true]);
+  assert.equal(stored().agents.ag1, "work");
+});
+
+test("the login can be found on the default directory, reached by its unsuffixed Keychain item", async () => {
+  const main = { ...personal, login: team };
+  let current: Registry = registry({ accounts: [main, deadWork], agents: {} });
+  const { deps: d } = deadProfile([], { [workDir.home]: false }, {
+    readRegistry: async () => current,
+    writeRegistry: async (next: Registry) => {
+      current = next;
+    },
+  });
+  assert.deepEqual(await sessionEnv(createWork(), d), { PATH: "/usr/bin", CLAUDE_SECURESTORAGE_CONFIG_DIR: "" });
+  assert.equal(current.agents.ag1, "default");
+});
+
+test("a directory of the login that is gone is not opened on", async () => {
+  const { deps: d } = deadProfile([deadWork, twin], { [workDir.home]: false, [twin.home]: true }, {
+    directoryExists: async (path) => path !== twin.home,
+  });
+  assert.equal((await refusal(sessionEnv(createWork(), d))).code, "profile-logged-out");
+});
+
+test("an organisation id on one side only is not taken for the other side's organisation", async () => {
+  const noId = { ...twin, login: { email: team.email, orgName: team.orgName } };
+  const { deps: d } = deadProfile([deadWork, noId], { [workDir.home]: false, [twin.home]: true });
+  assert.equal((await refusal(sessionEnv(createWork(), d))).code, "profile-logged-out");
+});
+
+test("the refusal names the profile as Paseo shows it", async () => {
+  const { deps: d } = deadProfile([deadWork], { [workDir.home]: false }, {
+    family: async () => ({ family: "claude", configDir: workDir.home, label: "Claude (Work)" }),
+  });
+  assert.equal((await refusal(sessionEnv(createWork(), d))).message, "profile-logged-out: Claude (Work) /Users/me/.claude-work");
+});
+
+test("the login command names the folder, quoted for a shell, and none for the default one", () => {
+  assert.equal(loginCommand("/Users/me/.claude-work", DEFAULT_DIR), "CLAUDE_CONFIG_DIR=/Users/me/.claude-work claude auth login");
+  assert.equal(loginCommand(`${DEFAULT_DIR}/`, DEFAULT_DIR), "claude auth login");
+  assert.equal(loginCommand("/Users/me/My Claude", DEFAULT_DIR), "CLAUDE_CONFIG_DIR='/Users/me/My Claude' claude auth login");
+  assert.equal(loginCommand("/Users/me/it's", DEFAULT_DIR), "CLAUDE_CONFIG_DIR='/Users/me/it'\\''s' claude auth login");
+});
+
+test("a directory of the login remembered as logged out is asked once more before the chat is refused", async () => {
+  const { deps: d, stored } = deadProfile([deadWork, twin], {}, {
+    loggedIn: async (home, fresh) => home === twin.home && fresh === true,
+  });
+  assert.equal((await sessionEnv(createWork(), d))?.CLAUDE_SECURESTORAGE_CONFIG_DIR, twin.home);
+  assert.equal(stored().agents.ag1, "twin");
+});
+
+test("an unregistered profile on the default directory is not checked: its chat reads another Keychain item", async () => {
+  let current: Registry = registry({ accounts: [twin], agents: {} });
+  const { deps: d } = deadProfile([], { [DEFAULT_DIR]: false }, {
+    family: async () => ({ family: "claude", configDir: DEFAULT_DIR }),
+    readRegistry: async () => current,
+    writeRegistry: async (next: Registry) => {
+      current = next;
+    },
+  });
+  assert.equal(await sessionEnv(createWork(), d), undefined);
+  assert.equal(current.agents.ag1, undefined);
+});
+
+test("an inherited empty login store is a store of its own too", async () => {
+  const { deps: d } = deadProfile([], { [workDir.home]: false }, { inheritedEnv: () => ({ CLAUDE_SECURESTORAGE_CONFIG_DIR: "" }) });
+  assert.equal(await sessionEnv(createWork(), d), undefined);
 });

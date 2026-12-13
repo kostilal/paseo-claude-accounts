@@ -69,7 +69,7 @@ test("a custom provider extending ours is found, with the config directory its p
     },
   };
   assert.deepEqual(providerFamilies(config), {
-    "claude-work": { family: "claude", configDir: "/Users/me/.claude-work" },
+    "claude-work": { family: "claude", configDir: "/Users/me/.claude-work", label: "Claude (Work)" },
     "claude-fast": { family: "claude", configDir: null },
     "codex-team": { family: "codex", configDir: "/Users/me/.codex-team" },
   });
@@ -109,6 +109,20 @@ test("a profile is judged by the env it really gets, merged over the provider it
     clears: { family: "claude", configDir: "/Users/me/.claude-base" },
     pins: { family: "claude", configDir: "/Users/me/.claude-own" },
   });
+});
+
+test("a profile that runs a command of its own, or extends a provider that does, is marked", () => {
+  const pinned = { CLAUDE_CONFIG_DIR: "/Users/me/.claude-work" };
+  const stock = { extends: "claude", env: pinned };
+  const wrapped = { extends: "claude", command: ["/usr/local/bin/claude-wrapper"], env: pinned };
+  const emptyArgv = { extends: "claude", command: [], env: pinned };
+  const of = (claude: unknown, profile: unknown) => providerFamilies({ providers: { claude, p: profile } }).p;
+  assert.deepEqual(of({}, stock), { family: "claude", configDir: "/Users/me/.claude-work" });
+  assert.deepEqual(of({}, emptyArgv), { family: "claude", configDir: "/Users/me/.claude-work" });
+  assert.deepEqual(of({ command: { mode: "default" } }, stock), { family: "claude", configDir: "/Users/me/.claude-work" });
+  assert.equal(of({}, wrapped)?.ownCommand, true);
+  assert.equal(of({ command: { mode: "replace", argv: ["/opt/claude"] } }, stock)?.ownCommand, true);
+  assert.equal(of({ command: { mode: "append", args: ["--settings", "/x.json"] } }, stock)?.ownCommand, true);
 });
 
 test("a config without providers has no profiles", () => {
