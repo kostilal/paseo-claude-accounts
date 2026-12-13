@@ -5,7 +5,8 @@
   "icon": "assets/icon.png",
   "media": [
     "assets/pill.png",
-    "assets/accounts-screen.png"
+    "assets/accounts-screen.png",
+    "assets/forecast.png"
   ],
   "requirements": {
     "paseo": ">=0.11.0"

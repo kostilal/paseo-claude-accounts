@@ -57,6 +57,7 @@ composer: the session restarts on that account and the conversation carries on.
 <p>
   <img src="assets/pill.png" alt="The account pill and its popover above a chat composer" width="400">
   <img src="assets/accounts-screen.png" alt="The Accounts screen with usage bars for each login" width="400">
+  <img src="assets/forecast.png" alt="The reserve forecast: combined reserve over the week, every reset and the idle time to expect" width="400">
 </p>
 
 ## Requirements
