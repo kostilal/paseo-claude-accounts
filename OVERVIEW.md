@@ -11,7 +11,7 @@ Claude Accounts lets you run Paseo chats on more than one Claude subscription an
 
 ## How switching works
 
-Each account is a config directory with its own Claude login — the same login its usage is read from. When you switch a chat, the plugin restarts that session and points it at the account's directory through `CLAUDE_SECURESTORAGE_CONFIG_DIR`, so Claude Code reads that account's login from the Keychain while the session keeps its own config directory — transcript, settings and MCP servers stay where they are. One login per account, nothing to set up a second time. A switch applies to that one chat only. A chat that is working moves once its work is done (its turn, and any subagent still running), so nothing is cut off; pressing the same account again switches at once.
+Each account is a config directory with its own Claude login, the same login its usage is read from. When you switch a chat, the plugin restarts that session and points it at the account's directory through `CLAUDE_SECURESTORAGE_CONFIG_DIR`, so Claude Code reads that account's login from the Keychain while the session keeps its own config directory: transcript, settings and MCP servers stay where they are. One login per account, nothing to set up a second time. A switch applies to that one chat only. A chat that is working moves once its work is done (its turn, and any subagent still running), so nothing is cut off; pressing the same account again switches at once.
 
 ## Setup
 
@@ -25,13 +25,14 @@ Each account is a config directory with its own Claude login — the same login 
 - Account list and chat bindings: `~/.paseo-claude-accounts/accounts.json`. No secrets.
 - The last Accounts screen, so it opens at once: `~/.paseo-claude-accounts/overview-snapshot.json`, readable only by you. Emails and usage figures, no secrets.
 - Eight days of usage readings for the forecast: `~/.paseo-claude-accounts/usage-history.json`, readable only by you. Percentages and reset times, taken from readings made anyway: the forecast asks the usage endpoint nothing.
+- Which account a running chat really uses: `ps` lists your processes with their environments; the plugin finds the chat's Claude Code or Codex process by its `PASEO_AGENT_ID` and reads only its config-directory variables. The listing is held in memory only, never logged or written to disk.
 - Logins: Claude Code's own Keychain items, one per config directory. The plugin reads them to measure usage and never writes them; it stores no token of its own.
 - Who each account is: Anthropic's profile endpoint, called with the account's own login, and asked again only when that login's token changes. Claude Code rewrites the account cached in a project's `.claude.json` to the login its chats run on, so that cache is only the fallback.
 - Usage: Anthropic's usage endpoint, called with each config directory's own Claude Code credentials, as often as the Auto-refresh setting says, every ten minutes per account by default. When those credentials have expired, the plugin runs `claude -p /usage` in that directory so Claude Code refreshes them itself; this makes no model call.
 
 ## Limits
 
-- A switched chat shares the account's rotating login, refreshed in place, so chats never fight over a copied token — but logging an account out, or renaming its folder, logs out every chat on it until it logs in again.
+- A switched chat shares the account's rotating login, refreshed in place, so chats never fight over a copied token; but logging an account out, or renaming its folder, logs out every chat on it until it logs in again.
 - If `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or a cloud provider variable is set in Paseo's environment, Claude Code uses it instead of the account login. The plugin warns when it can see one.
 - Codex accounts (`~/.codex*`) can be chosen for new chats, which run with their `CODEX_HOME`; an existing Codex chat keeps its account, since its conversation lives in that folder. Codex has no readable usage meter.
 - Upgrading from 0.1.x removes the old per-account switching keys from the Keychain automatically; each account now runs on its directory's own login.
